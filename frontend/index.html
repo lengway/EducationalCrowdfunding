@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EduFund - Decentralized Crowdfunding for Education</title>
+    <link rel="stylesheet" href="css/styles.css">
+    <!-- ethers.js from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="header-content">
+            <div class="logo">
+                <span class="logo-icon">🎓</span>
+                <h1>EduFund</h1>
+            </div>
+            <div class="wallet-section">
+                <div id="networkStatus" class="network-status hidden">
+                    <span class="network-dot"></span>
+                    <span id="networkName">Unknown Network</span>
+                </div>
+                <button id="connectWallet" class="btn btn-primary">
+                    Connect MetaMask
+                </button>
+                <div id="walletInfo" class="wallet-info hidden">
+                    <span id="walletAddress"></span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Notification Banner -->
+        <div id="notification" class="notification hidden">
+            <span id="notificationText"></span>
+            <button class="notification-close" onclick="hideNotification()">×</button>
+        </div>
+
+        <!-- Testnet Warning -->
+        <div class="testnet-warning">
+            ⚠️ <strong>Educational Project:</strong> This DApp uses test ETH on Ethereum testnets only. 
+            No real cryptocurrency is involved. Tokens have no monetary value.
+        </div>
+
+        <!-- Balance Cards -->
+        <section id="balanceSection" class="balance-section hidden">
+            <div class="balance-cards">
+                <div class="balance-card eth-card">
+                    <div class="balance-icon">Ξ</div>
+                    <div class="balance-info">
+                        <span class="balance-label">Test ETH Balance</span>
+                        <span id="ethBalance" class="balance-value">0.00</span>
+                    </div>
+                </div>
+                <div class="balance-card edu-card">
+                    <div class="balance-icon">🎓</div>
+                    <div class="balance-info">
+                        <span class="balance-label">EDU Token Balance</span>
+                        <span id="eduBalance" class="balance-value">0.00</span>
+                    </div>
+                </div>
+                <div class="balance-card contribution-card">
+                    <div class="balance-icon">💰</div>
+                    <div class="balance-info">
+                        <span class="balance-label">Total Contributed</span>
+                        <span id="totalContributed" class="balance-value">0.00 ETH</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Create Campaign Section -->
+        <section id="createCampaignSection" class="section hidden">
+            <div class="section-header">
+                <h2>📝 Create New Campaign</h2>
+                <button class="btn btn-secondary" onclick="toggleCreateForm()">
+                    <span id="toggleCreateBtn">Show Form</span>
+                </button>
+            </div>
+            <div id="createCampaignForm" class="create-form hidden">
+                <form onsubmit="createCampaign(event)">
+                    <div class="form-group">
+                        <label for="campaignTitle">Campaign Title</label>
+                        <input 
+                            type="text" 
+                            id="campaignTitle" 
+                            placeholder="e.g., Blockchain Development Bootcamp"
+                            required
+                            maxlength="200"
+                        >
+                        <span class="form-hint">Describe your educational project</span>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="fundingGoal">Funding Goal (ETH)</label>
+                            <input 
+                                type="number" 
+                                id="fundingGoal" 
+                                placeholder="1.0"
+                                step="0.001"
+                                min="0.001"
+                                required
+                            >
+                            <span class="form-hint">Target amount in test ETH</span>
+                        </div>
+                        <div class="form-group">
+                            <label for="duration">Duration (Days)</label>
+                            <input 
+                                type="number" 
+                                id="duration" 
+                                placeholder="30"
+                                min="1"
+                                max="365"
+                                required
+                            >
+                            <span class="form-hint">1 - 365 days</span>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-large">
+                        🚀 Create Campaign
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- Platform Stats -->
+        <section id="statsSection" class="section hidden">
+            <div class="stats-container">
+                <div class="stat-item">
+                    <span class="stat-value" id="totalCampaigns">0</span>
+                    <span class="stat-label">Total Campaigns</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-value" id="totalRaised">0 ETH</span>
+                    <span class="stat-label">Total Raised</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-value" id="totalEduMinted">0 EDU</span>
+                    <span class="stat-label">Tokens Distributed</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Campaigns List -->
+        <section id="campaignsSection" class="section hidden">
+            <div class="section-header">
+                <h2>📚 Active Campaigns</h2>
+                <div class="filter-buttons">
+                    <button class="btn btn-filter active" data-filter="all" onclick="filterCampaigns('all')">All</button>
+                    <button class="btn btn-filter" data-filter="active" onclick="filterCampaigns('active')">Active</button>
+                    <button class="btn btn-filter" data-filter="ended" onclick="filterCampaigns('ended')">Ended</button>
+                    <button class="btn btn-filter" data-filter="mine" onclick="filterCampaigns('mine')">My Campaigns</button>
+                </div>
+            </div>
+            <div id="campaignsList" class="campaigns-grid">
+                <!-- Campaigns will be loaded here -->
+            </div>
+            <div id="noCampaigns" class="no-campaigns hidden">
+                <p>🎒 No campaigns found. Be the first to create one!</p>
+            </div>
+            <div id="loadingCampaigns" class="loading hidden">
+                <div class="spinner"></div>
+                <p>Loading campaigns...</p>
+            </div>
+        </section>
+
+        <!-- Connect Wallet Prompt -->
+        <section id="connectPrompt" class="connect-prompt">
+            <div class="prompt-content">
+                <div class="prompt-icon">🦊</div>
+                <h2>Connect Your Wallet</h2>
+                <p>Connect MetaMask to interact with the EduFund platform</p>
+                <button onclick="connectWallet()" class="btn btn-primary btn-large">
+                    Connect MetaMask
+                </button>
+                <div class="supported-networks">
+                    <p>Supported Networks:</p>
+                    <span class="network-badge">Sepolia</span>
+                    <span class="network-badge">Holesky</span>
+                    <span class="network-badge">Localhost</span>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Contribution Modal -->
+    <div id="contributeModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>💰 Contribute to Campaign</h3>
+                <button class="modal-close" onclick="closeContributeModal()">×</button>
+            </div>
+            <div class="modal-body">
+                <p id="contributeCampaignTitle" class="campaign-title-modal"></p>
+                <div class="contribution-info">
+                    <div class="info-row">
+                        <span>Funding Progress:</span>
+                        <span id="contributeProgress"></span>
+                    </div>
+                    <div class="info-row">
+                        <span>Time Remaining:</span>
+                        <span id="contributeTimeLeft"></span>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="contributionAmount">Contribution Amount (ETH)</label>
+                    <input 
+                        type="number" 
+                        id="contributionAmount" 
+                        placeholder="0.01"
+                        step="0.001"
+                        min="0.001"
+                        required
+                    >
+                    <span class="form-hint">Minimum: 0.001 ETH</span>
+                </div>
+                <div class="reward-preview">
+                    <span>You will receive:</span>
+                    <span id="rewardPreview" class="reward-amount">0 EDU</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="closeContributeModal()">Cancel</button>
+                <button id="contributeBtn" class="btn btn-primary" onclick="submitContribution()">
+                    Contribute
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Campaign Details Modal -->
+    <div id="detailsModal" class="modal hidden">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h3>📋 Campaign Details</h3>
+                <button class="modal-close" onclick="closeDetailsModal()">×</button>
+            </div>
+            <div class="modal-body" id="detailsModalBody">
+                <!-- Details will be loaded here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Transaction Pending Modal -->
+    <div id="txPendingModal" class="modal hidden">
+        <div class="modal-content modal-small">
+            <div class="modal-body tx-pending">
+                <div class="spinner large"></div>
+                <h3>Transaction Pending</h3>
+                <p id="txPendingText">Please confirm in MetaMask...</p>
+                <a id="txLink" href="#" target="_blank" class="tx-link hidden">View on Explorer</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="footer-content">
+            <p>🎓 EduFund - Educational Blockchain Project</p>
+            <p class="disclaimer">
+                This is an educational project using test ETH only. 
+                No real cryptocurrency is involved. EDU tokens have no monetary value.
+            </p>
+            <div class="footer-links">
+                <a href="https://sepoliafaucet.com" target="_blank">Get Sepolia ETH</a>
+                <a href="https://holesky-faucet.pk910.de" target="_blank">Get Holesky ETH</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- JavaScript Files -->
+    <script src="js/contract-config.js?v=2"></script>
+    <script src="js/utils.js?v=2"></script>
+    <script src="js/app.js?v=2"></script>
+</body>
+</html>
