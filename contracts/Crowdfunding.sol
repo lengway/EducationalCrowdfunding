@@ -71,6 +71,16 @@ contract Crowdfunding {
     
     /// @notice Array of all campaign IDs for enumeration
     uint256[] public allCampaignIds;
+
+    /// @notice Donation record per campaign
+    struct Donation {
+        address contributor;
+        uint256 amount;
+        string comment;
+    }
+
+    /// @notice Mapping from campaign ID to list of donations
+    mapping(uint256 => Donation[]) public donations;
     
     // ============ Events ============
     
@@ -88,7 +98,8 @@ contract Crowdfunding {
         uint256 indexed campaignId,
         address indexed contributor,
         uint256 amount,
-        uint256 tokensAwarded
+        uint256 tokensAwarded,
+        string comment
     );
     
     /// @notice Emitted when a campaign is finalized
@@ -205,9 +216,9 @@ contract Crowdfunding {
      * - Records individual contribution
      * - Mints EDU tokens as reward
      */
-    function contribute(uint256 _campaignId) external payable {
+    function contribute(uint256 _campaignId, string calldata _comment) external payable {
         Campaign storage campaign = campaigns[_campaignId];
-        
+
         // Validate campaign
         if (!campaign.exists) {
             revert CampaignDoesNotExist();
@@ -221,22 +232,30 @@ contract Crowdfunding {
         if (msg.value < MIN_CONTRIBUTION) {
             revert ContributionTooSmall();
         }
-        
+
         // Update campaign funds
         campaign.totalFunds += msg.value;
-        
+
         // Record contribution
         contributions[_campaignId][msg.sender] += msg.value;
         totalUserContributions[msg.sender] += msg.value;
-        
+
+        // Record donation with comment
+        donations[_campaignId].push(Donation({
+            contributor: msg.sender,
+            amount: msg.value,
+            comment: _comment
+        }));
+
         // Mint reward tokens (1 ETH = 100 EDU)
         uint256 tokensAwarded = educationToken.mintReward(msg.sender, msg.value);
-        
+
         emit ContributionMade(
             _campaignId,
             msg.sender,
             msg.value,
-            tokensAwarded
+            tokensAwarded,
+            _comment
         );
     }
     
@@ -430,5 +449,32 @@ contract Crowdfunding {
         }
         
         return (totalCampaigns, totalContributions);
+    }
+
+    /**
+     * @notice Get list of donations for a campaign
+     * @param _campaignId ID of the campaign
+     * @return contributors Array of contributor addresses
+     * @return amounts Array of donation amounts (wei)
+     * @return comments Array of donation comments
+     */
+    function getDonations(uint256 _campaignId) external view returns (
+        address[] memory contributors,
+        uint256[] memory amounts,
+        string[] memory comments
+    ) {
+        Donation[] storage list = donations[_campaignId];
+        uint256 len = list.length;
+        contributors = new address[](len);
+        amounts = new uint256[](len);
+        comments = new string[](len);
+
+        for (uint256 i = 0; i < len; i++) {
+            contributors[i] = list[i].contributor;
+            amounts[i] = list[i].amount;
+            comments[i] = list[i].comment;
+        }
+
+        return (contributors, amounts, comments);
     }
 }

@@ -11,20 +11,12 @@
 // ============================================
 
 const CONTRACT_ADDRESSES = {
-    // Local Hardhat Network (Chain ID: 31337)
-    31337: {
-        educationToken: "YOUR_EDUCATION_TOKEN_ADDRESS",
-        crowdfunding: "YOUR_CROWDFUNDING_ADDRESS"
-    },
     // Sepolia Testnet (Chain ID: 11155111)
     11155111: {
-        educationToken: "0x0053cB425710D5Eb7dec6282fc4665D9bD40672b",
-        crowdfunding: "0x98188f671abbfbFCA3a93265ABF32938BC1B87f4"
-    },
-    // Holesky Testnet (Chain ID: 17000)
-    17000: {
-        educationToken: "YOUR_EDUCATION_TOKEN_ADDRESS",
-        crowdfunding: "YOUR_CROWDFUNDING_ADDRESS"
+        // educationToken: "0x0053cB425710D5Eb7dec6282fc4665D9bD40672b",
+        // crowdfunding: "0x98188f671abbfbFCA3a93265ABF32938BC1B87f4" // Old addresses
+        educationToken: "0x3ee122756500b0cD691e17DD9a01669094452FFD",
+        crowdfunding: "0x6f6e82B07aA37cDa8244CF08300011fFb6EAf7E8"
     }
 };
 
@@ -33,22 +25,12 @@ const CONTRACT_ADDRESSES = {
 // ============================================
 
 const SUPPORTED_NETWORKS = {
-    31337: {
-        name: "Localhost",
-        explorer: null,
-        rpcUrl: "http://127.0.0.1:8545"
-    },
     11155111: {
         name: "Sepolia",
         explorer: "https://sepolia.etherscan.io",
         rpcUrl: "https://rpc.sepolia.org"
-    },
-    17000: {
-        name: "Holesky",
-        explorer: "https://holesky.etherscan.io",
-        rpcUrl: "https://ethereum-holesky.publicnode.com"
     }
-};
+}
 
 // ============================================
 // CONTRACT ABIs
@@ -91,7 +73,7 @@ const CROWDFUNDING_ABI = [
     
     // Campaign Management
     "function createCampaign(string calldata _title, uint256 _fundingGoal, uint256 _durationInSeconds) returns (uint256)",
-    "function contribute(uint256 _campaignId) payable",
+    "function contribute(uint256 _campaignId, string calldata _comment) payable",
     "function finalizeCampaign(uint256 _campaignId)",
     "function withdrawFunds(uint256 _campaignId)",
     
@@ -109,7 +91,8 @@ const CROWDFUNDING_ABI = [
     
     // Events
     "event CampaignCreated(uint256 indexed campaignId, address indexed creator, string title, uint256 fundingGoal, uint256 deadline)",
-    "event ContributionMade(uint256 indexed campaignId, address indexed contributor, uint256 amount, uint256 tokensAwarded)",
+    "function getDonations(uint256 _campaignId) view returns (address[] contributors, uint256[] amounts, string[] comments)",
+    "event ContributionMade(uint256 indexed campaignId, address indexed contributor, uint256 amount, uint256 tokensAwarded, string comment)",
     "event CampaignFinalized(uint256 indexed campaignId, uint256 totalFunds, bool goalReached)",
     "event FundsWithdrawn(uint256 indexed campaignId, address indexed creator, uint256 amount)"
 ];

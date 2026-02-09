@@ -611,6 +611,7 @@ async function openContributeModal(campaignId) {
             formatTimeRemaining(timeRemaining.toNumber());
         
         document.getElementById('contributionAmount').value = '';
+        document.getElementById('contributionComment').value = '';
         document.getElementById('rewardPreview').textContent = '0 EDU';
         
         document.getElementById('contributeModal').classList.remove('hidden');
@@ -668,6 +669,7 @@ async function submitContribution() {
     }
     
     const amount = document.getElementById('contributionAmount').value;
+    const comment = (document.getElementById('contributionComment')?.value || '').toString();
     console.log("Amount:", amount);
     
     if (!isValidEthAmount(amount, "0.001")) {
@@ -686,7 +688,7 @@ async function submitContribution() {
         
         console.log("Calling contribute with:", { campaignId, amountInWei: amountInWei.toString() });
         
-        const tx = await crowdfundingContract.contribute(campaignId, {
+        const tx = await crowdfundingContract.contribute(campaignId, comment, {
             value: amountInWei
         });
         
@@ -810,6 +812,46 @@ async function openDetailsModal(campaignId) {
         `;
         
         document.getElementById('detailsModal').classList.remove('hidden');
+        // Load donations and append to modal
+        try {
+            if (crowdfundingContract) {
+                const donations = await crowdfundingContract.getDonations(campaignId);
+                // donations: [contributors[], amounts[], comments[]]
+                const contributors = donations[0];
+                const amounts = donations[1];
+                const comments = donations[2];
+
+                let donationsHtml = `
+                    <div class="details-section">
+                        <h4>Donations</h4>
+                        <div class="donations-list">
+                `;
+
+                for (let i = 0; i < contributors.length; i++) {
+                    const addr = contributors[i];
+                    const amt = amounts[i];
+                    const comm = comments[i];
+                    donationsHtml += `
+                        <div class="campaign-card donation-card" style="margin-top:0.75rem;">
+                            <div class="campaign-header">
+                                <div>
+                                    <div class="campaign-title">Donor</div>
+                                    <div class="campaign-creator">${escapeHtml(addr)}</div>
+                                </div>
+                                <div class="campaign-status" style="font-size:0.85rem">${formatEth(amt)} ETH</div>
+                            </div>
+                            <div class="details-item" style="margin-top:0.5rem">${escapeHtml(comm) || '<span class=\"text-muted\">No comment</span>'}</div>
+                        </div>
+                    `;
+                }
+
+                donationsHtml += `</div></div>`;
+
+                document.getElementById('detailsModalBody').insertAdjacentHTML('beforeend', donationsHtml);
+            }
+        } catch (err) {
+            console.error('Failed to load donations:', err);
+        }
         
     } catch (error) {
         showNotification("Failed to load campaign details", "error");

@@ -32,3 +32,6 @@ typechain-types/
 # Logs
 *.log
 npm-debug.log*
+
+# Other
+docs/

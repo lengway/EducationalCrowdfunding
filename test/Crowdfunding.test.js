@@ -160,26 +160,26 @@ describe("EduFund Contracts", function () {
 
         it("Should accept contributions", async function () {
             await expect(
-                crowdfunding.connect(user1).contribute(0, { value: HALF_ETH })
+                crowdfunding.connect(user1).contribute(0, "Test donation", { value: HALF_ETH })
             ).to.emit(crowdfunding, "ContributionMade");
         });
 
         it("Should update campaign funds correctly", async function () {
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Test donation", { value: HALF_ETH });
             
             const details = await crowdfunding.getCampaignDetails(0);
             expect(details.totalFunds).to.equal(HALF_ETH);
         });
 
         it("Should track individual contributions", async function () {
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Test donation", { value: HALF_ETH });
             
             const contribution = await crowdfunding.getUserContribution(0, user1.address);
             expect(contribution).to.equal(HALF_ETH);
         });
 
         it("Should mint EDU tokens on contribution", async function () {
-            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Thanks!", { value: ONE_ETH });
             
             const expectedTokens = ONE_ETH * 100n;
             const balance = await educationToken.balanceOf(user1.address);
@@ -189,27 +189,27 @@ describe("EduFund Contracts", function () {
         it("Should reject contribution below minimum", async function () {
             const tooSmall = ethers.parseEther("0.0001");
             await expect(
-                crowdfunding.connect(user1).contribute(0, { value: tooSmall })
+                crowdfunding.connect(user1).contribute(0, "tiny", { value: tooSmall })
             ).to.be.revertedWithCustomError(crowdfunding, "ContributionTooSmall");
         });
 
         it("Should reject contribution to non-existent campaign", async function () {
             await expect(
-                crowdfunding.connect(user1).contribute(99, { value: HALF_ETH })
+                crowdfunding.connect(user1).contribute(99, "Out of range", { value: HALF_ETH })
             ).to.be.revertedWithCustomError(crowdfunding, "CampaignDoesNotExist");
         });
 
         it("Should accept multiple contributions", async function () {
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
-            await crowdfunding.connect(user2).contribute(0, { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(0, "First", { value: HALF_ETH });
+            await crowdfunding.connect(user2).contribute(0, "Second", { value: HALF_ETH });
             
             const details = await crowdfunding.getCampaignDetails(0);
             expect(details.totalFunds).to.equal(ONE_ETH);
         });
 
         it("Should accumulate contributions from same user", async function () {
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Part1", { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Part2", { value: HALF_ETH });
             
             const contribution = await crowdfunding.getUserContribution(0, user1.address);
             expect(contribution).to.equal(ONE_ETH);
@@ -233,7 +233,7 @@ describe("EduFund Contracts", function () {
             await time.increase(THIRTY_DAYS + 1);
             
             await expect(
-                crowdfunding.connect(user1).contribute(0, { value: HALF_ETH })
+                crowdfunding.connect(user1).contribute(0, "Later", { value: HALF_ETH })
             ).to.be.revertedWithCustomError(crowdfunding, "CampaignNotActive");
         });
 
@@ -261,7 +261,7 @@ describe("EduFund Contracts", function () {
         });
 
         it("Should report goal reached correctly", async function () {
-            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Full", { value: ONE_ETH });
             
             const details = await crowdfunding.getCampaignDetails(0);
             expect(details.percentFunded).to.equal(100);
@@ -280,7 +280,7 @@ describe("EduFund Contracts", function () {
     describe("Crowdfunding - Withdrawals", function () {
         beforeEach(async function () {
             await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
+            await crowdfunding.connect(user1).contribute(0, "Full", { value: ONE_ETH });
             await time.increase(THIRTY_DAYS + 1);
             await crowdfunding.finalizeCampaign(0);
         });
@@ -305,7 +305,7 @@ describe("EduFund Contracts", function () {
         it("Should reject withdrawal before finalization", async function () {
             // Create new campaign
             await crowdfunding.createCampaign("New Campaign", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.connect(user1).contribute(1, { value: ONE_ETH });
+            await crowdfunding.connect(user1).contribute(1, "Support", { value: ONE_ETH });
             
             await expect(
                 crowdfunding.withdrawFunds(1)
@@ -329,8 +329,8 @@ describe("EduFund Contracts", function () {
             await crowdfunding.createCampaign("Campaign 1", ONE_ETH, THIRTY_DAYS);
             await crowdfunding.createCampaign("Campaign 2", ONE_ETH, THIRTY_DAYS);
             
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
-            await crowdfunding.connect(user2).contribute(1, { value: ONE_ETH });
+            await crowdfunding.connect(user1).contribute(0, "A", { value: HALF_ETH });
+            await crowdfunding.connect(user2).contribute(1, "B", { value: ONE_ETH });
             
             const [totalCampaigns, totalContributions] = await crowdfunding.getPlatformStats();
             
@@ -342,8 +342,8 @@ describe("EduFund Contracts", function () {
             await crowdfunding.createCampaign("Campaign 1", ONE_ETH, THIRTY_DAYS);
             await crowdfunding.createCampaign("Campaign 2", ONE_ETH, THIRTY_DAYS);
             
-            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
-            await crowdfunding.connect(user1).contribute(1, { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(0, "X", { value: HALF_ETH });
+            await crowdfunding.connect(user1).contribute(1, "Y", { value: HALF_ETH });
             
             const total = await crowdfunding.totalUserContributions(user1.address);
             expect(total).to.equal(ONE_ETH);
@@ -351,7 +351,7 @@ describe("EduFund Contracts", function () {
 
         it("Should track total minted tokens", async function () {
             await crowdfunding.createCampaign("Campaign", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
+            await crowdfunding.connect(user1).contribute(0, "MintCheck", { value: ONE_ETH });
             
             const totalMinted = await educationToken.totalMinted();
             expect(totalMinted).to.equal(ONE_ETH * 100n);
