@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EduFund - Admin Panel</title>
+    <link rel="stylesheet" href="css/styles.css">
+    <!-- ethers.js from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="header-content">
+            <div class="logo">
+                <span class="logo-icon">🛠️</span>
+                <h1>EduFund Admin</h1>
+            </div>
+            <div class="wallet-section">
+                <div id="networkStatus" class="network-status hidden">
+                    <span class="network-dot"></span>
+                    <span id="networkName">Unknown Network</span>
+                </div>
+                <button id="connectWallet" class="btn btn-primary">
+                    Connect MetaMask
+                </button>
+                <div id="walletInfo" class="wallet-info hidden">
+                    <span id="walletAddress"></span>
+                    <span id="userRoleBadge" class="role-badge hidden"></span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Access Denied Message -->
+    <div id="accessDenied" class="access-denied hidden">
+        <h2>Access Denied</h2>
+        <p>You need Administrator or Moderator privileges to access this panel.</p>
+        <p>Please connect with an authorized wallet address.</p>
+        <button onclick="connectWallet()" class="btn">Try Different Wallet</button>
+        <a href="index.html" class="btn">Back to Main App</a>
+    </div>
+
+    <!-- Main Content -->
+    <main id="adminContent" class="main-content hidden">
+        <!-- Notification Banner -->
+        <div id="notification" class="notification hidden">
+            <span id="notificationText"></span>
+            <button class="notification-close" onclick="hideNotification()">×</button>
+        </div>
+
+        <!-- Dashboard -->
+        <div class="admin-dashboard">
+            <div class="dashboard-card">
+                <div class="dashboard-card-icon">📊</div>
+                <div class="dashboard-card-value" id="totalCampaigns">0</div>
+                <div class="dashboard-card-label">Total Campaigns</div>
+            </div>
+            <div class="dashboard-card">
+                <div class="dashboard-card-icon">⏳</div>
+                <div class="dashboard-card-value" id="pendingCount">0</div>
+                <div class="dashboard-card-label">Pending Review</div>
+            </div>
+            <div class="dashboard-card">
+                <div class="dashboard-card-icon">✅</div>
+                <div class="dashboard-card-value" id="approvedCount">0</div>
+                <div class="dashboard-card-label">Approved</div>
+            </div>
+            <div class="dashboard-card">
+                <div class="dashboard-card-icon">🚫</div>
+                <div class="dashboard-card-value" id="suspendedCount">0</div>
+                <div class="dashboard-card-label">Suspended</div>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="admin-tabs">
+            <div class="admin-tab active" onclick="switchTab('pending')">Pending Review</div>
+            <div class="admin-tab" onclick="switchTab('all')">All Campaigns</div>
+            <div class="admin-tab" onclick="switchTab('manual')">Manual Actions</div>
+        </div>
+
+        <!-- Pending Campaigns Tab -->
+        <div id="pendingTab" class="tab-content active">
+            <section class="admin-section">
+                <div class="admin-controls">
+                    <button onclick="loadPendingCampaigns()" class="btn">Refresh</button>
+                    <span class="text-muted">Auto-refresh every 30 seconds</span>
+                </div>
+                <div id="pendingCampaignsList" class="pending-campaigns-grid"></div>
+            </section>
+        </div>
+
+        <!-- All Campaigns Tab -->
+        <div id="allTab" class="tab-content">
+            <section class="admin-section">
+                <div class="admin-controls">
+                    <button onclick="loadAllCampaigns()" class="btn">Load All</button>
+                    <select id="statusFilter" class="admin-input" onchange="filterCampaigns()">
+                        <option value="all">All Status</option>
+                        <option value="0">Pending</option>
+                        <option value="1">Approved</option>
+                        <option value="2">Suspended</option>
+                    </select>
+                </div>
+                <div id="allCampaignsList" class="pending-campaigns-grid"></div>
+            </section>
+        </div>
+
+        <!-- Manual Actions Tab -->
+        <div id="manualTab" class="tab-content">
+            <section class="admin-section">
+                <h3>Campaign Status Management</h3>
+                <div class="admin-input-group">
+                    <input id="campaignIdInput" placeholder="Campaign ID" class="admin-input" type="number" />
+                    <select id="statusSelect" class="admin-input">
+                        <option value="1">Approve</option>
+                        <option value="2">Suspend</option>
+                    </select>
+                    <input id="reasonInput" placeholder="Reason (optional)" class="admin-input" />
+                    <button class="btn-admin btn-approve" onclick="manualStatusUpdate()">Update Status</button>
+                </div>
+            </section>
+
+            <section class="admin-section">
+                <h3>Contract Information</h3>
+                <div class="admin-input-group">
+                    <div class="contract-info">
+                        <strong>Crowdfunding:</strong> <span id="crowdfundingAddress">Loading...</span><br>
+                        <strong>Governance:</strong> <span id="governanceAddress">Loading...</span><br>
+                        <strong>Education Token:</strong> <span id="tokenAddress">Loading...</span>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- Transaction Pending Modal -->
+    <div id="txPendingModal" class="modal hidden">
+        <div class="modal-content modal-small">
+            <div class="modal-body tx-pending">
+                <div class="spinner large"></div>
+                <h3>Transaction Pending</h3>
+                <p id="txPendingText">Please confirm in MetaMask...</p>
+                <a id="txLink" href="#" target="_blank" class="tx-link hidden">View on Explorer</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="footer-content">
+            <p>🛠️ EduFund Admin Panel - Educational Blockchain Project</p>
+            <p class="disclaimer">
+                This is an educational project using test ETH only.
+                No real cryptocurrency is involved. EDU tokens have no monetary value.
+            </p>
+            <div class="footer-links">
+                <a href="index.html">← Back to Main App</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- JavaScript Files -->
+    <script src="js/contract-config.js?v=2"></script>
+    <script src="js/utils.js?v=2"></script>
+    <script src="js/app.js?v=2"></script>
+
+    <script>
+        // Admin Panel specific initialization
+        let autoRefreshInterval;
+
+        // Override connectWallet to handle admin panel
+        const origConnect = window.connectWallet;
+        window.connectWallet = async function() {
+            try {
+                await origConnect();
+
+                if (currentAccount) {
+                    const hasAccess = await checkUserRole() ? true : false;
+                    if (hasAccess) {
+                        showAdminContent();
+                        await loadDashboardStats();
+                        await loadPendingCampaigns();
+                        startAutoRefresh();
+                    } else {
+                        document.getElementById('accessDenied').classList.remove('hidden');
+                        document.getElementById('adminContent').classList.add('hidden');
+                    }
+                }
+
+            } catch (error) {
+                console.error('Connection error:', error);
+            }
+        }
+
+        // Check user role
+        async function checkUserRole() {
+            if (!currentAccount || !governanceContract) return false;
+
+            try {
+                const isAdmin = await governanceContract.isAdmin(currentAccount);
+                const isModerator = await governanceContract.isModerator(currentAccount);
+
+                if (isAdmin) {
+                    userRole = 'admin';
+                    return true;
+                } else if (isModerator) {
+                    userRole = 'moderator';
+                    return true;
+                }
+            } catch (error) {
+                console.error('Error checking role:', error);
+                showNotification('Failed to verify admin privileges. Please try refreshing.', 'error');
+            }
+            return false;
+        }
+
+        // Show admin content if access granted
+        function showAdminContent() {
+            document.getElementById('accessDenied').classList.add('hidden');
+            document.getElementById('adminContent').classList.remove('hidden');
+
+            // Update role badge
+            const badge = document.getElementById('userRoleBadge');
+            if (userRole) {
+                badge.className = `role-badge ${userRole}`;
+                badge.textContent = userRole === 'admin' ? '👑 Admin' : '👮 Moderator';
+                badge.classList.remove('hidden');
+            }
+
+            // Check if can perform governance actions
+            checkGovernanceAccess();
+        }
+
+        // Check if connected account can perform governance actions
+        async function checkGovernanceAccess() {
+            if (!governanceContract || !currentAccount) return;
+
+            try {
+                const governanceAddr = governanceContract.address;
+                const canGovern = currentAccount.toLowerCase() === governanceAddr.toLowerCase();
+
+                // Show warning if not governance
+                if (!canGovern) {
+                    showNotification('Warning: Only the Governance contract address can approve/reject campaigns. Current account lacks permission.', 'warning');
+                }
+            } catch (error) {
+                console.error('Error checking governance access:', error);
+            }
+        }
+
+        // Load dashboard statistics
+        async function loadDashboardStats() {
+            try {
+                const countBN = await crowdfundingContract.campaignCount();
+                const count = Number(countBN.toString());
+                document.getElementById('totalCampaigns').textContent = count;
+
+                let pending = 0, approved = 0, suspended = 0;
+
+                for (let i = 0; i < count; i++) {
+                    try {
+                        const statusBN = await crowdfundingContract.campaignStatus(i);
+                        const status = Number(statusBN.toString());
+                        if (status === 0) pending++;
+                        else if (status === 1) approved++;
+                        else if (status === 2) suspended++;
+                    } catch (err) {
+                        console.warn(`Failed to get status for campaign ${i}`);
+                    }
+                }
+
+                document.getElementById('pendingCount').textContent = pending;
+                document.getElementById('approvedCount').textContent = approved;
+                document.getElementById('suspendedCount').textContent = suspended;
+
+            } catch (error) {
+                console.error('Error loading dashboard stats:', error);
+            }
+        }
+
+        // Switch between tabs
+        function switchTab(tabName) {
+            // Hide all tabs
+            document.querySelectorAll('.admin-tab').forEach(tab => tab.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+
+            // Show selected tab
+            document.querySelector(`[onclick="switchTab('${tabName}')"]`).classList.add('active');
+            document.getElementById(`${tabName}Tab`).classList.add('active');
+        }
+
+        // Load all campaigns for admin view
+        async function loadAllCampaigns() {
+            if (!crowdfundingContract) return;
+
+            try {
+                const countBN = await crowdfundingContract.campaignCount();
+                const count = Number(countBN.toString());
+                const listElement = document.getElementById('allCampaignsList');
+
+                const campaigns = [];
+                for (let i = 0; i < count; i++) {
+                    try {
+                        const details = await crowdfundingContract.campaigns(i);
+                        let status = 0;
+                        try {
+                            const statusBN = await crowdfundingContract.campaignStatus(i);
+                            status = Number(statusBN.toString());
+                        } catch (err) {}
+
+                        campaigns.push({
+                            id: i,
+                            title: details.title,
+                            creator: details.creator,
+                            fundingGoal: details.fundingGoal,
+                            status: status
+                        });
+                    } catch (err) {
+                        console.warn(`Failed to load campaign ${i}`);
+                    }
+                }
+
+                renderAllCampaigns(campaigns);
+
+            } catch (error) {
+                console.error('Error loading all campaigns:', error);
+            }
+        }
+
+        // Render all campaigns
+        function renderAllCampaigns(campaigns) {
+            const listElement = document.getElementById('allCampaignsList');
+            const filter = document.getElementById('statusFilter').value;
+
+            const filtered = filter === 'all' ? campaigns : campaigns.filter(c => c.status.toString() === filter);
+
+            if (filtered.length === 0) {
+                listElement.innerHTML = '<p class="text-center">No campaigns found</p>';
+                return;
+            }
+
+            listElement.innerHTML = filtered.map(campaign => {
+                const statusText = campaign.status === 0 ? 'Pending' : campaign.status === 1 ? 'Approved' : 'Suspended';
+                const statusClass = campaign.status === 0 ? 'text-warning' : campaign.status === 1 ? 'text-success' : 'text-error';
+
+                return `
+                  <div class="pending-campaign-card">
+                    <div class="pending-campaign-header">
+                      <div>
+                        <div class="pending-campaign-title">${campaign.title || `Campaign #${campaign.id}`}</div>
+                        <div class="pending-campaign-creator">${truncateAddress(campaign.creator)}</div>
+                      </div>
+                      <div class="${statusClass}" style="font-size:0.8rem;">
+                        ${statusText}
+                      </div>
+                    </div>
+                    <div class="pending-campaign-info">
+                      Goal: ${formatEth(campaign.fundingGoal)} ETH
+                    </div>
+                    ${userRole === 'admin' ? `
+                      <div class="pending-campaign-actions">
+                        ${campaign.status !== 1 ? `<button class="btn-admin btn-approve" onclick="approveCampaign(${campaign.id})">✓ Approve</button>` : ''}
+                        ${campaign.status !== 2 ? `<button class="btn-admin btn-reject" onclick="rejectCampaign(${campaign.id})">✗ Suspend</button>` : ''}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+            }).join('');
+        }
+
+        // Filter campaigns
+        function filterCampaigns() {
+            const campaigns = Array.from(document.querySelectorAll('#allCampaignsList .pending-campaign-card')).map(card => {
+                const id = card.querySelector('.pending-campaign-title').textContent.match(/#(\d+)/)?.[1];
+                const statusText = card.querySelector('.pending-campaign-header > div:last-child').textContent.trim();
+                const status = statusText === 'Pending' ? 0 : statusText === 'Approved' ? 1 : 2;
+                return { id: parseInt(id), status };
+            });
+
+            renderAllCampaigns(campaigns);
+        }
+
+        // Manual status update
+        async function manualStatusUpdate() {
+            const campaignId = document.getElementById('campaignIdInput').value;
+            const status = document.getElementById('statusSelect').value;
+            const reason = document.getElementById('reasonInput').value;
+
+            if (!campaignId) {
+                showNotification('Please enter a campaign ID', 'error');
+                return;
+            }
+
+            if (!crowdfundingContract) {
+                showNotification('Contract not initialized. Please reconnect wallet.', 'error');
+                return;
+            }
+
+            try {
+                // Check if campaign exists
+                const campaign = await crowdfundingContract.campaigns(campaignId);
+                if (!campaign.exists) {
+                    showNotification(`Campaign #${campaignId} does not exist`, 'error');
+                    return;
+                }
+
+                showTxPending(`Updating campaign status...`);
+
+                const tx = await crowdfundingContract.updateCampaignStatus(campaignId, status);
+                showTxPending(`Transaction submitted. Waiting for confirmation...`, tx.hash, currentChainId);
+                await tx.wait();
+
+                hideTxPending();
+                showNotification(`Campaign ${status == 1 ? 'approved' : 'suspended'} successfully`, 'success');
+
+                // Refresh data
+                await loadDashboardStats();
+                await loadPendingCampaigns();
+                if (document.getElementById('allTab').classList.contains('active')) {
+                    await loadAllCampaigns();
+                }
+
+                // Clear inputs
+                document.getElementById('campaignIdInput').value = '';
+                document.getElementById('reasonInput').value = '';
+
+            } catch (error) {
+                console.error('Error updating status:', error);
+                hideTxPending();
+                showNotification(parseError(error) || 'Failed to update campaign status. You may not have the required permissions.', 'error');
+            }
+        }
+
+        // Start auto-refresh
+        function startAutoRefresh() {
+            autoRefreshInterval = setInterval(async () => {
+                if (document.getElementById('pendingTab').classList.contains('active')) {
+                    await loadPendingCampaigns();
+                }
+                await loadDashboardStats();
+            }, 30000); // 30 seconds
+        }
+
+        // Stop auto-refresh
+        function stopAutoRefresh() {
+            if (autoRefreshInterval) {
+                clearInterval(autoRefreshInterval);
+            }
+        }
+
+        // Load contract addresses
+        async function loadContractAddresses() {
+            try {
+                document.getElementById('crowdfundingAddress').textContent = CONTRACT_ADDRESSES[currentChainId]?.crowdfunding || 'Not configured';
+                document.getElementById('governanceAddress').textContent = CONTRACT_ADDRESSES[currentChainId]?.governance || 'Not configured';
+                document.getElementById('tokenAddress').textContent = CONTRACT_ADDRESSES[currentChainId]?.educationToken || 'Not configured';
+            } catch (error) {
+                console.error('Error loading contract addresses:', error);
+            }
+        }
+
+        // Initialize on load
+        document.addEventListener('DOMContentLoaded', async () => {
+            await loadContractAddresses();
+
+            // Try to connect if already connected
+            if (typeof window.ethereum !== 'undefined') {
+                try {
+                    const accounts = await window.ethereum.request({ method: 'eth_accounts' });
+                    if (accounts.length > 0) {
+                        currentAccount = accounts[0];
+                        await connectWallet();
+                    }
+                } catch (error) {
+                    console.log('Not previously connected');
+                }
+            }
+        });
+
+        // Cleanup on unload
+        window.addEventListener('beforeunload', () => {
+            stopAutoRefresh();
+        });
+    </script>
+</body>
+</html>

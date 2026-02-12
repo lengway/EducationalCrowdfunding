@@ -16,16 +16,24 @@
                 <span class="logo-icon">🎓</span>
                 <h1>EduFund</h1>
             </div>
-            <div class="wallet-section">
-                <div id="networkStatus" class="network-status hidden">
-                    <span class="network-dot"></span>
-                    <span id="networkName">Unknown Network</span>
+            <div class="header-actions">
+                <!-- Admin Panel Button -->
+                <div class="admin-panel-access" id="adminPanelAccess" style="display: none;">
+                    <button class="btn btn-admin" onclick="openAdminPanel()">
+                        🛠️ Admin Panel
+                    </button>
                 </div>
-                <button id="connectWallet" class="btn btn-primary">
-                    Connect MetaMask
-                </button>
-                <div id="walletInfo" class="wallet-info hidden">
-                    <span id="walletAddress"></span>
+                <div class="wallet-section">
+                    <div id="networkStatus" class="network-status hidden">
+                        <span class="network-dot"></span>
+                        <span id="networkName">Unknown Network</span>
+                    </div>
+                    <button id="connectWallet" class="btn btn-primary">
+                        Connect MetaMask
+                    </button>
+                    <div id="walletInfo" class="wallet-info hidden">
+                        <span id="walletAddress"></span>
+                    </div>
                 </div>
             </div>
         </div>
@@ -245,6 +253,64 @@
             </div>
             <div class="modal-body" id="detailsModalBody">
                 <!-- Details will be loaded here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Admin Panel Modal -->
+    <div id="adminPanelModal" class="modal hidden">
+        <div class="modal-content admin-panel">
+            <div class="modal-header">
+                <h2>🎛️ Admin Panel</h2>
+                <button class="modal-close" onclick="closeAdminPanel()">×</button>
+            </div>
+            
+            <div class="modal-body">
+                <!-- User Role Info -->
+                <div class="admin-section">
+                    <h3>Your Role</h3>
+                    <div id="userRoleInfo">Checking role...</div>
+                </div>
+                
+                <!-- Admin Actions (Admin only) -->
+                <div id="adminActions" class="admin-section" style="display: none;">
+                    <h3>👑 Admin Actions</h3>
+                    
+                    <div class="form-group">
+                        <label for="newModeratorAddress">Add Moderator:</label>
+                        <div class="input-group">
+                            <input type="text" id="newModeratorAddress" placeholder="0x... address">
+                            <button class="btn btn-primary" onclick="addModerator()">Add</button>
+                        </div>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="removeUserAddress">Remove Role:</label>
+                        <div class="input-group">
+                            <input type="text" id="removeUserAddress" placeholder="0x... address">
+                            <button class="btn btn-warning" onclick="removeUserRole()">Remove</button>
+                        </div>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label>Suspend Campaign:</label>
+                        <div class="input-group">
+                            <input type="number" id="suspendCampaignId" placeholder="Campaign ID">
+                            <input type="text" id="suspendReason" placeholder="Reason (optional)">
+                            <button class="btn btn-danger" onclick="suspendCampaign()">Suspend</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Moderator Actions -->
+                <div id="moderatorActions" class="admin-section" style="display: none;">
+                    <h3>👮 Moderator Actions</h3>
+                    
+                    <div class="pending-campaigns">
+                        <h4>Pending Campaigns (<span id="pendingCount">0</span>)</h4>
+                        <div id="pendingCampaignsList"></div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>

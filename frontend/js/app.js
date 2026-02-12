@@ -13,10 +13,12 @@ let provider = null;
 let signer = null;
 let crowdfundingContract = null;
 let educationTokenContract = null;
+let governanceContract = null;
 let currentAccount = null;
 let currentChainId = null;
 let currentFilter = 'all';
 let selectedCampaignId = null;
+let userRole = null; // 'admin', 'moderator', or null
 
 // ============================================
 // INITIALIZATION
@@ -128,7 +130,8 @@ async function connectWallet() {
         await Promise.all([
             loadBalances(),
             loadCampaigns(),
-            loadPlatformStats()
+            loadPlatformStats(),
+            checkUserRole()
         ]);
         
         showNotification(`Connected to ${getNetworkName(currentChainId)}`, "success");
@@ -163,6 +166,14 @@ async function initializeContracts() {
             EDUCATION_TOKEN_ABI,
             signer
         );
+        
+        if (addresses.governance && addresses.governance !== "YOUR_GOVERNANCE_ADDRESS") {
+            governanceContract = new ethers.Contract(
+                addresses.governance,
+                GOVERNANCE_ABI,
+                signer
+            );
+        }
         
         console.log("Contracts initialized successfully");
     } catch (error) {
@@ -241,22 +252,34 @@ function showUnsupportedNetwork() {
  */
 function updateConnectedUI() {
     // Update wallet button and info
-    document.getElementById('connectWallet').classList.add('hidden');
-    document.getElementById('walletInfo').classList.remove('hidden');
-    document.getElementById('walletAddress').textContent = truncateAddress(currentAccount);
-    
+    const connectBtn = document.getElementById('connectWallet');
+    const walletInfo = document.getElementById('walletInfo');
+    const walletAddress = document.getElementById('walletAddress');
+
+    if (connectBtn) connectBtn.classList.add('hidden');
+    if (walletInfo) walletInfo.classList.remove('hidden');
+    if (walletAddress) walletAddress.textContent = truncateAddress(currentAccount);
+
     // Update network status
     const networkStatus = document.getElementById('networkStatus');
     const networkName = document.getElementById('networkName');
-    networkStatus.classList.remove('hidden', 'wrong-network');
-    networkName.textContent = getNetworkName(currentChainId);
-    
-    // Show main sections
-    document.getElementById('connectPrompt').classList.add('hidden');
-    document.getElementById('balanceSection').classList.remove('hidden');
-    document.getElementById('createCampaignSection').classList.remove('hidden');
-    document.getElementById('statsSection').classList.remove('hidden');
-    document.getElementById('campaignsSection').classList.remove('hidden');
+    if (networkStatus && networkName) {
+        networkStatus.classList.remove('hidden', 'wrong-network');
+        networkName.textContent = getNetworkName(currentChainId);
+    }
+
+    // Show main sections (only if they exist - for index.html)
+    const connectPrompt = document.getElementById('connectPrompt');
+    const balanceSection = document.getElementById('balanceSection');
+    const createCampaignSection = document.getElementById('createCampaignSection');
+    const statsSection = document.getElementById('statsSection');
+    const campaignsSection = document.getElementById('campaignsSection');
+
+    if (connectPrompt) connectPrompt.classList.add('hidden');
+    if (balanceSection) balanceSection.classList.remove('hidden');
+    if (createCampaignSection) createCampaignSection.classList.remove('hidden');
+    if (statsSection) statsSection.classList.remove('hidden');
+    if (campaignsSection) campaignsSection.classList.remove('hidden');
 }
 
 /**
@@ -264,16 +287,26 @@ function updateConnectedUI() {
  */
 function updateDisconnectedUI() {
     // Update wallet button and info
-    document.getElementById('connectWallet').classList.remove('hidden');
-    document.getElementById('walletInfo').classList.add('hidden');
-    document.getElementById('networkStatus').classList.add('hidden');
-    
-    // Hide main sections
-    document.getElementById('connectPrompt').classList.remove('hidden');
-    document.getElementById('balanceSection').classList.add('hidden');
-    document.getElementById('createCampaignSection').classList.add('hidden');
-    document.getElementById('statsSection').classList.add('hidden');
-    document.getElementById('campaignsSection').classList.add('hidden');
+    const connectBtn = document.getElementById('connectWallet');
+    const walletInfo = document.getElementById('walletInfo');
+    const networkStatus = document.getElementById('networkStatus');
+
+    if (connectBtn) connectBtn.classList.remove('hidden');
+    if (walletInfo) walletInfo.classList.add('hidden');
+    if (networkStatus) networkStatus.classList.add('hidden');
+
+    // Hide main sections (only if they exist - for index.html)
+    const connectPrompt = document.getElementById('connectPrompt');
+    const balanceSection = document.getElementById('balanceSection');
+    const createCampaignSection = document.getElementById('createCampaignSection');
+    const statsSection = document.getElementById('statsSection');
+    const campaignsSection = document.getElementById('campaignsSection');
+
+    if (connectPrompt) connectPrompt.classList.remove('hidden');
+    if (balanceSection) balanceSection.classList.add('hidden');
+    if (createCampaignSection) createCampaignSection.classList.add('hidden');
+    if (statsSection) statsSection.classList.add('hidden');
+    if (campaignsSection) campaignsSection.classList.add('hidden');
 }
 
 // ============================================
@@ -299,8 +332,38 @@ async function loadBalances() {
         
         // Get total contributions
         if (crowdfundingContract) {
-            const totalContributed = await crowdfundingContract.totalUserContributions(currentAccount);
-            updateElement('totalContributed', `${formatEth(totalContributed)} ETH`);
+            try {
+                if (crowdfundingContract.totalUserContributions) {
+                    const totalContributed = await crowdfundingContract.totalUserContributions(currentAccount);
+                    updateElement('totalContributed', `${formatEth(totalContributed)} ETH`);
+                } else {
+                    throw new Error('Function not available');
+                }
+            } catch (err) {
+                // Fallback: sum contributions across campaigns (older contract may not expose totalUserContributions)
+                try {
+                    const countBN = await crowdfundingContract.campaignCount();
+                    const count = Number(countBN.toString());
+                    let sum = ethers.BigNumber.from(0);
+                    for (let i = 0; i < count; i++) {
+                        try {
+                            const c = await crowdfundingContract.contributions(i, currentAccount);
+                            sum = sum.add(c);
+                        } catch (_) {
+                            // some older contracts may use getUserContribution
+                            try {
+                                const c2 = await crowdfundingContract.getUserContribution(i, currentAccount);
+                                sum = sum.add(c2);
+                            } catch (_) {
+                                // ignore
+                            }
+                        }
+                    }
+                    updateElement('totalContributed', `${formatEth(sum)} ETH`);
+                } catch (err2) {
+                    console.warn('Could not determine total contributions:', err2);
+                }
+            }
         }
     } catch (error) {
         console.error("Error loading balances:", error);
@@ -319,47 +382,80 @@ async function loadCampaigns() {
     setLoading(true);
     
     try {
-        const totalCampaigns = await crowdfundingContract.getTotalCampaigns();
-        const campaignIds = await crowdfundingContract.getAllCampaignIds();
-        
-        if (campaignIds.length === 0) {
+        const countBN = await crowdfundingContract.campaignCount();
+        const count = Number(countBN.toString());
+
+        if (count === 0) {
             setLoading(false);
             toggleElement('noCampaigns', true);
             toggleElement('campaignsList', false);
             return;
         }
-        
-        // Load all campaign details
-        const campaigns = await Promise.all(
-            campaignIds.map(async (id) => {
-                const details = await crowdfundingContract.getCampaignDetails(id);
-                const userContribution = currentAccount 
-                    ? await crowdfundingContract.getUserContribution(id, currentAccount)
-                    : 0;
-                
-                return {
-                    id: id.toNumber(),
-                    creator: details.creator,
-                    title: details.title,
-                    fundingGoal: details.fundingGoal,
-                    deadline: details.deadline.toNumber(),
-                    totalFunds: details.totalFunds,
-                    finalized: details.finalized,
-                    isActive: details.isActive,
-                    percentFunded: details.percentFunded.toNumber(),
-                    userContribution
-                };
+
+        // Load all campaign details using public getters
+        const campaigns = (await Promise.all(
+            Array.from({ length: count }).map(async (_, idx) => {
+                try {
+                    const id = idx;
+                    const details = await crowdfundingContract.campaigns(id);
+                    let status = 1; // default to Approved for visibility
+                    try {
+                        const statusBN = await crowdfundingContract.campaignStatus(id);
+                        status = Number(statusBN.toString());
+                    } catch (errStatus) {
+                        // fallback: try to derive status from older view `getCampaignDetails`
+                        try {
+                            const oldDetails = await crowdfundingContract.getCampaignDetails(id);
+                            status = oldDetails.isActive ? 1 : 2;
+                        } catch (errOld) {
+                            // leave default
+                        }
+                    }
+                    const userContribution = currentAccount
+                        ? await crowdfundingContract.contributions(id, currentAccount)
+                        : ethers.BigNumber.from(0);
+
+                    const fundingGoal = details.fundingGoal;
+                    const totalFunds = details.totalFunds;
+                    const percentFunded = fundingGoal.gt(0)
+                        ? Number(totalFunds.mul(100).div(fundingGoal).toString())
+                        : 0;
+
+                    const now = Math.floor(Date.now() / 1000);
+                    const isActive = !details.finalized && details.exists && Number(details.deadline.toString()) > now && status === 1;
+
+                    return {
+                        id,
+                        creator: details.creator,
+                        title: details.title,
+                        fundingGoal,
+                        deadline: Number(details.deadline.toString()),
+                        totalFunds,
+                        finalized: details.finalized,
+                        exists: details.exists,
+                        status,
+                        isActive,
+                        percentFunded,
+                        userContribution
+                    };
+                } catch (err) {
+                    console.warn(`Failed to load campaign ${idx}:`, err);
+                    return null; // skip this campaign
+                }
             })
-        );
+        )).filter(c => c !== null);
         
         // Sort by deadline (newest first)
         campaigns.sort((a, b) => b.deadline - a.deadline);
         
         // Store campaigns globally for filtering
         window.allCampaigns = campaigns;
-        
+            
+        // Filter out non-approved campaigns for regular users
+        const filteredCampaigns = await filterApprovedCampaigns(campaigns);
+            
         // Render campaigns
-        renderCampaigns(campaigns);
+        renderCampaigns(filteredCampaigns);
         
     } catch (error) {
         console.error("Error loading campaigns:", error);
@@ -388,6 +484,56 @@ function renderCampaigns(campaigns) {
     container.innerHTML = filteredCampaigns
         .map(campaign => generateCampaignCard(campaign, currentAccount))
         .join('');
+}
+
+/**
+ * Generate HTML for a campaign card
+ */
+function generateCampaignCard(campaign, userAddress) {
+    const isCreator = campaign.creator.toLowerCase() === userAddress?.toLowerCase();
+    const showDetails = campaign.status === 1 || isCreator; // Show details for approved campaigns or if user is creator
+    
+    const percentFunded = campaign.fundingGoal.gt(0) 
+        ? Number(campaign.totalFunds.mul(100).div(campaign.fundingGoal).toString()) 
+        : 0;
+    
+    return `
+        <div class="campaign-card">
+            <div class="campaign-header">
+                <h3 class="campaign-title">${escapeHtml(campaign.title)}</h3>
+                <div class="campaign-status">${campaign.status === 1 ? 'Active' : 'Pending'}</div>
+            </div>
+            
+            <div class="campaign-progress">
+                <div class="progress-bar">
+                    <div class="progress-fill" style="width: ${Math.min(percentFunded, 100)}%"></div>
+                </div>
+                <div class="progress-text">
+                    <span>${formatEth(campaign.totalFunds)} / ${formatEth(campaign.fundingGoal)} ETH</span>
+                    <span>${percentFunded}%</span>
+                </div>
+            </div>
+            
+            <div class="campaign-stats">
+                <div class="campaign-stat">
+                    <span class="campaign-stat-value">${formatTimeRemaining(Math.max(0, campaign.deadline - Math.floor(Date.now() / 1000)))}</span>
+                    <span class="campaign-stat-label">Time Left</span>
+                </div>
+                <div class="campaign-stat">
+                    <span class="campaign-stat-value">${truncateAddress(campaign.creator)}</span>
+                    <span class="campaign-stat-label">Creator</span>
+                </div>
+            </div>
+            
+            <div class="campaign-actions">
+                ${showDetails ? `<button class="btn btn-secondary" onclick="openDetailsModal(${campaign.id})">Details</button>` : ''}
+                ${campaign.isActive ? `<button class="btn btn-primary" onclick="openContributeModal(${campaign.id})">Contribute</button>` : ''}
+                ${isCreator && !campaign.finalized && (campaign.deadline - Math.floor(Date.now() / 1000)) <= 0 ? `<button class="btn btn-success" onclick="finalizeCampaign(${campaign.id})">Finalize</button>` : ''}
+                ${isCreator && campaign.finalized && !campaign.totalFunds.isZero() ? `<button class="btn btn-success" onclick="withdrawFunds(${campaign.id})">Withdraw</button>` : ''}
+                ${!campaign.finalized && campaign.userContribution && !campaign.userContribution.isZero() && (campaign.deadline - Math.floor(Date.now() / 1000)) <= 0 && percentFunded < 100 ? `<button class="btn btn-warning" onclick="requestRefund(${campaign.id})">Refund</button>` : ''}
+            </div>
+        </div>
+    `;
 }
 
 /**
@@ -432,11 +578,24 @@ async function loadPlatformStats() {
     if (!crowdfundingContract || !educationTokenContract) return;
     
     try {
-        const stats = await crowdfundingContract.getPlatformStats();
+        const count = await crowdfundingContract.campaignCount();
+        let totalRaised;
+        try {
+            totalRaised = await crowdfundingContract.totalPlatformRaised();
+        } catch (err) {
+            // Fallback to older getter
+            try {
+                const stats = await crowdfundingContract.getPlatformStats();
+                totalRaised = stats.totalContributions || stats[1];
+            } catch (err2) {
+                totalRaised = ethers.BigNumber.from(0);
+            }
+        }
+
         const totalMinted = await educationTokenContract.totalMinted();
-        
-        updateElement('totalCampaigns', stats.totalCampaigns.toString());
-        updateElement('totalRaised', `${formatEth(stats.totalContributions)} ETH`);
+
+        updateElement('totalCampaigns', count.toString());
+        updateElement('totalRaised', `${formatEth(totalRaised)} ETH`);
         updateElement('totalEduMinted', `${formatTokens(totalMinted)} EDU`);
     } catch (error) {
         console.error("Error loading stats:", error);
@@ -472,6 +631,8 @@ async function createCampaign(event) {
     const title = document.getElementById('campaignTitle').value.trim();
     const fundingGoal = document.getElementById('fundingGoal').value;
     const duration = document.getElementById('duration').value;
+    const imageInput = document.getElementById('campaignImage');
+    const imageFile = imageInput ? imageInput.files[0] : null;
     
     // Validate inputs
     if (!title) {
@@ -490,6 +651,18 @@ async function createCampaign(event) {
         return;
     }
     
+    let ipfsHash = "";
+    if (imageFile) {
+        try {
+            showTxPending("Uploading image to IPFS...");
+            ipfsHash = await uploadToPinata(imageFile, title);
+            hideTxPending();
+        } catch (error) {
+            showNotification("Failed to upload image: " + error.message, "error");
+            return;
+        }
+    }
+    
     try {
         showTxPending("Creating campaign... Please confirm in MetaMask");
         
@@ -502,6 +675,17 @@ async function createCampaign(event) {
             durationInSeconds
         );
         
+        // Wait for campaign creation
+        const receipt = await tx.wait();
+        
+        // Get campaign ID from event
+        const campaignCreatedEvent = receipt.events?.find(e => e.event === "CampaignCreated");
+        const campaignId = campaignCreatedEvent?.args?.campaignId;
+        
+        // Note: current governance contract does not expose a `submitCampaign` helper.
+        // Campaign approval is performed by governance actors. We skip automatic
+        // submission here but keep IPFS hash available in UI if needed.
+        
         showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
         
         await tx.wait();
@@ -513,6 +697,7 @@ async function createCampaign(event) {
         document.getElementById('campaignTitle').value = '';
         document.getElementById('fundingGoal').value = '';
         document.getElementById('duration').value = '';
+        if (imageInput) imageInput.value = '';
         toggleCreateForm();
         
         // Reload campaigns
@@ -536,7 +721,7 @@ async function finalizeCampaign(campaignId) {
     try {
         showTxPending("Finalizing campaign... Please confirm in MetaMask");
         
-        const tx = await crowdfundingContract.finalizeCampaign(campaignId);
+        const tx = await crowdfundingContract.finalize(campaignId);
         
         showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
         
@@ -562,7 +747,7 @@ async function withdrawFunds(campaignId) {
     try {
         showTxPending("Withdrawing funds... Please confirm in MetaMask");
         
-        const tx = await crowdfundingContract.withdrawFunds(campaignId);
+        const tx = await crowdfundingContract.withdraw(campaignId);
         
         showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
         
@@ -570,6 +755,42 @@ async function withdrawFunds(campaignId) {
         
         hideTxPending();
         showNotification("Funds withdrawn successfully! 💰", "success");
+        
+        await Promise.all([
+            loadBalances(),
+            loadCampaigns()
+        ]);
+        
+    } catch (error) {
+        hideTxPending();
+        showNotification(parseError(error), "error");
+    }
+}
+
+/**
+ * Request refund from a failed campaign
+ */
+async function requestRefund(campaignId) {
+    if (!crowdfundingContract) return;
+    
+    try {
+        // Check if user has contribution
+        const contribution = await crowdfundingContract.contributions(campaignId, currentAccount);
+        if (contribution.isZero()) {
+            showNotification("You have no contribution to this campaign", "error");
+            return;
+        }
+        
+        showTxPending("Requesting refund... Please confirm in MetaMask");
+        
+        const tx = await crowdfundingContract.refund(campaignId);
+        
+        showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
+        
+        await tx.wait();
+        
+        hideTxPending();
+        showNotification("Refund successful! Your ETH has been returned. 💸", "success");
         
         await Promise.all([
             loadBalances(),
@@ -601,14 +822,18 @@ async function openContributeModal(campaignId) {
     console.log("selectedCampaignId set to:", selectedCampaignId);
     
     try {
-        const details = await crowdfundingContract.getCampaignDetails(campaignId);
-        const timeRemaining = await crowdfundingContract.getTimeRemaining(campaignId);
-        
+        const details = await crowdfundingContract.campaigns(campaignId);
+        const totalFunds = details.totalFunds;
+        const fundingGoal = details.fundingGoal;
+        const now = Math.floor(Date.now() / 1000);
+        const timeRemaining = Math.max(0, Number(details.deadline.toString()) - now);
+        const percentFunded = fundingGoal.gt(0) ? Number(totalFunds.mul(100).div(fundingGoal).toString()) : 0;
+
         document.getElementById('contributeCampaignTitle').textContent = details.title;
         document.getElementById('contributeProgress').textContent = 
-            `${formatEth(details.totalFunds)} / ${formatEth(details.fundingGoal)} ETH (${details.percentFunded}%)`;
+            `${formatEth(totalFunds)} / ${formatEth(fundingGoal)} ETH (${percentFunded}%)`;
         document.getElementById('contributeTimeLeft').textContent = 
-            formatTimeRemaining(timeRemaining.toNumber());
+            formatTimeRemaining(timeRemaining);
         
         document.getElementById('contributionAmount').value = '';
         document.getElementById('contributionComment').value = '';
@@ -687,8 +912,9 @@ async function submitContribution() {
         const amountInWei = ethers.utils.parseEther(amount.toString());
         
         console.log("Calling contribute with:", { campaignId, amountInWei: amountInWei.toString() });
-        
-        const tx = await crowdfundingContract.contribute(campaignId, comment, {
+
+        // Current Crowdfunding contract expects `contribute(uint256)` payable
+        const tx = await crowdfundingContract.contribute(campaignId, {
             value: amountInWei
         });
         
@@ -697,6 +923,9 @@ async function submitContribution() {
         await tx.wait();
         
         hideTxPending();
+        
+        // Save contribution to localStorage
+        saveContribution(campaignId, currentAccount, amount, comment, tx.hash, currentChainId);
         
         const eduReward = parseFloat(amount) * 100;
         showNotification(
@@ -722,23 +951,70 @@ async function submitContribution() {
 // ============================================
 
 /**
+ * Save contribution to localStorage
+ */
+function saveContribution(campaignId, contributor, amount, comment, txHash, chainId) {
+    const key = `contributions_${chainId}`;
+    const contributions = JSON.parse(localStorage.getItem(key) || '[]');
+    
+    contributions.push({
+        campaignId: parseInt(campaignId),
+        contributor,
+        amount,
+        comment,
+        txHash,
+        timestamp: Date.now(),
+        chainId
+    });
+    
+    localStorage.setItem(key, JSON.stringify(contributions));
+}
+
+/**
+ * Get contributions for a specific campaign
+ */
+function getContributionsForCampaign(campaignId, chainId) {
+    const key = `contributions_${chainId}`;
+    const contributions = JSON.parse(localStorage.getItem(key) || '[]');
+    return contributions.filter(c => c.campaignId === parseInt(campaignId));
+}
+
+/**
+ * Get Etherscan URL for transaction
+ */
+function getEtherscanUrl(txHash, chainId) {
+    const networks = {
+        1: 'https://etherscan.io',
+        11155111: 'https://sepolia.etherscan.io',
+        17000: 'https://holesky.etherscan.io'
+    };
+    
+    const baseUrl = networks[chainId] || networks[1];
+    return `${baseUrl}/tx/${txHash}`;
+}
+
+/**
  * Open campaign details modal
  */
 async function openDetailsModal(campaignId) {
     if (!crowdfundingContract) return;
     
     try {
-        const details = await crowdfundingContract.getCampaignDetails(campaignId);
-        const timeRemaining = await crowdfundingContract.getTimeRemaining(campaignId);
-        const userContribution = currentAccount 
-            ? await crowdfundingContract.getUserContribution(campaignId, currentAccount)
+        const details = await crowdfundingContract.campaigns(campaignId);
+        const userContribution = currentAccount
+            ? await crowdfundingContract.contributions(campaignId, currentAccount)
             : ethers.BigNumber.from(0);
-        
-        const goalReached = details.percentFunded >= 100;
+
+        const totalFunds = details.totalFunds;
+        const fundingGoal = details.fundingGoal;
+        const percentFunded = fundingGoal.gt(0) ? Number(totalFunds.mul(100).div(fundingGoal).toString()) : 0;
+        const now = Math.floor(Date.now() / 1000);
+        const isActive = !details.finalized && details.exists && Number(details.deadline.toString()) > now;
+        const goalReached = percentFunded >= 100;
         let statusText;
         if (details.finalized) {
             statusText = goalReached ? '✓ Successfully Funded' : 'Ended - Goal Not Reached';
-        } else if (details.isActive) {
+        } else if (isActive) {
             statusText = '● Active - Accepting Contributions';
         } else {
             statusText = 'Ended - Awaiting Finalization';
@@ -774,11 +1050,11 @@ async function openDetailsModal(campaignId) {
                 <div class="campaign-progress" style="margin: 0;">
                     <div class="progress-bar">
                         <div class="progress-fill ${goalReached ? 'complete' : ''}" 
-                             style="width: ${Math.min(details.percentFunded, 100)}%"></div>
+                             style="width: ${Math.min(percentFunded, 100)}%"></div>
                     </div>
                     <div class="progress-text">
                         <span>${formatEth(details.totalFunds)} / ${formatEth(details.fundingGoal)} ETH</span>
-                        <span>${details.percentFunded}%</span>
+                        <span>${percentFunded}%</span>
                     </div>
                 </div>
                 <div class="details-grid" style="margin-top: 1rem;">
@@ -792,7 +1068,7 @@ async function openDetailsModal(campaignId) {
                     </div>
                     <div class="details-item">
                         <span class="details-label">Time Remaining</span>
-                        <span class="details-value">${formatTimeRemaining(timeRemaining.toNumber())}</span>
+                        <span class="details-value">${formatTimeRemaining(Math.max(0, Number(details.deadline.toString()) - now))}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">Your Contribution</span>
@@ -809,49 +1085,31 @@ async function openDetailsModal(campaignId) {
                     </button>
                 </div>
             ` : ''}
+            
+            <div class="details-section">
+                <h4>Contributions</h4>
+                <div class="contributions-list">
+                    ${getContributionsForCampaign(campaignId, currentChainId).map(contrib => `
+                        <div class="contribution-item">
+                            <div class="contribution-header">
+                                <span class="contributor">${truncateAddress(contrib.contributor)}</span>
+                                <span class="amount">${formatEth(ethers.utils.parseEther(contrib.amount))} ETH</span>
+                            </div>
+                            ${contrib.comment ? `<div class="contribution-comment">${escapeHtml(contrib.comment)}</div>` : ''}
+                            <div class="contribution-tx">
+                                <a href="${getEtherscanUrl(contrib.txHash, contrib.chainId)}" target="_blank" class="tx-link">
+                                    View Transaction ↗
+                                </a>
+                            </div>
+                        </div>
+                    `).join('') || '<p class="text-center">No contributions yet</p>'}
+                </div>
+            </div>
         `;
         
         document.getElementById('detailsModal').classList.remove('hidden');
-        // Load donations and append to modal
-        try {
-            if (crowdfundingContract) {
-                const donations = await crowdfundingContract.getDonations(campaignId);
-                // donations: [contributors[], amounts[], comments[]]
-                const contributors = donations[0];
-                const amounts = donations[1];
-                const comments = donations[2];
-
-                let donationsHtml = `
-                    <div class="details-section">
-                        <h4>Donations</h4>
-                        <div class="donations-list">
-                `;
-
-                for (let i = 0; i < contributors.length; i++) {
-                    const addr = contributors[i];
-                    const amt = amounts[i];
-                    const comm = comments[i];
-                    donationsHtml += `
-                        <div class="campaign-card donation-card" style="margin-top:0.75rem;">
-                            <div class="campaign-header">
-                                <div>
-                                    <div class="campaign-title">Donor</div>
-                                    <div class="campaign-creator">${escapeHtml(addr)}</div>
-                                </div>
-                                <div class="campaign-status" style="font-size:0.85rem">${formatEth(amt)} ETH</div>
-                            </div>
-                            <div class="details-item" style="margin-top:0.5rem">${escapeHtml(comm) || '<span class=\"text-muted\">No comment</span>'}</div>
-                        </div>
-                    `;
-                }
-
-                donationsHtml += `</div></div>`;
-
-                document.getElementById('detailsModalBody').insertAdjacentHTML('beforeend', donationsHtml);
-            }
-        } catch (err) {
-            console.error('Failed to load donations:', err);
-        }
+        // Donations listing: `getDonations` may not be implemented; try to fetch contributions mapping per contributor is not available without offchain index.
+        // For now, we skip detailed donations listing if helper not present.
         
     } catch (error) {
         showNotification("Failed to load campaign details", "error");
@@ -863,6 +1121,343 @@ async function openDetailsModal(campaignId) {
  */
 function closeDetailsModal() {
     document.getElementById('detailsModal').classList.add('hidden');
+}
+
+// ============================================
+// ADMIN PANEL FUNCTIONS
+// ============================================
+
+/**
+ * Check user's role in governance system
+ */
+async function checkUserRole() {
+    if (!governanceContract || !currentAccount) return;
+    
+    try {
+        const isAdmin = await governanceContract.isAdmin(currentAccount);
+        const isModerator = await governanceContract.isModerator(currentAccount);
+        
+        userRole = isAdmin ? 'admin' : (isModerator ? 'moderator' : null);
+        
+        // Show admin panel button if user has role
+        const adminPanelBtn = document.getElementById('adminPanelAccess');
+        if (userRole) {
+            adminPanelBtn.style.display = 'block';
+        } else {
+            adminPanelBtn.style.display = 'none';
+        }
+        
+    } catch (error) {
+        console.error("Error checking user role:", error);
+    }
+}
+
+/**
+ * Filter campaigns to show only approved ones to regular users
+ */
+async function filterApprovedCampaigns(campaigns) {
+    if (userRole) return campaigns; // Admins/moderators see all
+    
+    // For regular users, only show approved campaigns
+    return campaigns.filter(campaign => {
+        // Status 1 = Approved
+        return campaign.status && campaign.status.toString() === '1';
+    });
+}
+
+/**
+ * Open admin panel modal
+ */
+async function openAdminPanel() {
+    if (!governanceContract || !userRole) return;
+    
+    const modal = document.getElementById('adminPanelModal');
+    modal.classList.remove('hidden');
+    
+    // Update role info
+    const roleInfo = document.getElementById('userRoleInfo');
+    roleInfo.textContent = userRole === 'admin' ? '👑 Administrator' : '👮 Moderator';
+    
+    // Show appropriate sections
+    if (userRole === 'admin') {
+        document.getElementById('adminActions').style.display = 'block';
+    }
+    
+    if (userRole === 'admin' || userRole === 'moderator') {
+        document.getElementById('moderatorActions').style.display = 'block';
+        loadPendingCampaigns();
+    }
+}
+
+/**
+ * Close admin panel modal
+ */
+function closeAdminPanel() {
+    document.getElementById('adminPanelModal').classList.add('hidden');
+}
+
+/**
+ * Load pending campaigns for moderation
+ */
+async function loadPendingCampaigns() {
+    if (!crowdfundingContract) return;
+
+    try {
+        const countBN = await crowdfundingContract.campaignCount();
+        const count = Number(countBN.toString());
+        const listElement = document.getElementById('pendingCampaignsList');
+        const countElement = document.getElementById('pendingCount');
+
+        const pending = [];
+        for (let i = 0; i < count; i++) {
+            try {
+                const statusBN = await crowdfundingContract.campaignStatus(i);
+                const status = Number(statusBN.toString());
+                if (status === 0) { // Pending
+                    const details = await crowdfundingContract.campaigns(i);
+                    pending.push({ campaignId: i, creator: details.creator, title: details.title, fundingGoal: details.fundingGoal });
+                }
+            } catch (err) {
+                console.warn(`Failed to check status for campaign ${i}:`, err);
+                // Skip this campaign
+            }
+        }
+
+        countElement.textContent = pending.length;
+
+        if (pending.length === 0) {
+            listElement.innerHTML = '<p class="text-center">No pending campaigns</p>';
+            return;
+        }
+
+        listElement.innerHTML = pending.map(campaign => `
+            <div class="pending-campaign-card">
+                <div class="pending-campaign-header">
+                    <div>
+                        <div class="pending-campaign-title">${campaign.title || `Campaign #${campaign.campaignId}`}</div>
+                        <div class="pending-campaign-creator">${truncateAddress(campaign.creator)}</div>
+                    </div>
+                    <div class="text-muted" style="font-size:0.8rem;">
+                        Pending Approval
+                    </div>
+                </div>
+                <div class="pending-campaign-info">
+                    Goal: ${formatEth(campaign.fundingGoal)} ETH
+                </div>
+                <div class="pending-campaign-actions">
+                    <button class="btn-admin btn-approve" onclick="approveCampaign(${campaign.campaignId})">
+                        ✓ Approve
+                    </button>
+                    <button class="btn-admin btn-reject" onclick="rejectCampaign(${campaign.campaignId})">
+                        ✗ Reject
+                    </button>
+                </div>
+            </div>
+        `).join('');
+
+    } catch (error) {
+        console.error("Error loading pending campaigns:", error);
+        showNotification("Failed to load pending campaigns", "error");
+    }
+}
+
+/**
+ * Approve a pending campaign
+ */
+async function approveCampaign(campaignId) {
+    if (!governanceContract || !crowdfundingContract) return;
+
+    try {
+        showTxPending("Approving campaign... Please confirm in MetaMask");
+        const tx = await governanceContract.approveCampaign(crowdfundingContract.address, campaignId);
+        showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
+        await tx.wait();
+
+        hideTxPending();
+        showNotification("Campaign approved!", "success");
+
+        // Refresh data
+        if (typeof loadPendingCampaigns === 'function') loadPendingCampaigns();
+        if (typeof loadCampaigns === 'function') loadCampaigns();
+        if (typeof loadDashboardStats === 'function') loadDashboardStats();
+
+    } catch (error) {
+        hideTxPending();
+        showNotification(parseError(error), "error");
+    }
+}
+
+/**
+ * Reject a pending campaign
+ */
+async function rejectCampaign(campaignId) {
+    if (!governanceContract || !crowdfundingContract) return;
+
+    const reason = prompt("Enter rejection reason (optional):") || "Not specified";
+
+    try {
+        showTxPending("Rejecting campaign... Please confirm in MetaMask");
+        const tx = await governanceContract.suspendCampaign(crowdfundingContract.address, campaignId);
+        showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
+        await tx.wait();
+
+        hideTxPending();
+        showNotification(`Campaign rejected: ${reason}`, "success");
+
+        // Refresh data
+        if (typeof loadPendingCampaigns === 'function') loadPendingCampaigns();
+        if (typeof loadCampaigns === 'function') loadCampaigns();
+        if (typeof loadDashboardStats === 'function') loadDashboardStats();
+
+    } catch (error) {
+        hideTxPending();
+        showNotification(parseError(error), "error");
+    }
+}
+
+/**
+ * Add moderator (admin only)
+ */
+async function addModerator() {
+    if (!governanceContract || userRole !== 'admin') return;
+    
+    const address = document.getElementById('newModeratorAddress').value.trim();
+    if (!address) {
+        showNotification("Please enter an address", "error");
+        return;
+    }
+    
+    try {
+        showTxPending("Adding moderator... Please confirm in MetaMask");
+        
+        const tx = await governanceContract.grantModerator(address);
+        showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
+        
+        await tx.wait();
+        
+        hideTxPending();
+        showNotification("Moderator added successfully!", "success");
+        document.getElementById('newModeratorAddress').value = '';
+        
+    } catch (error) {
+        hideTxPending();
+        showNotification(parseError(error), "error");
+    }
+}
+
+/**
+ * Remove user role (admin only)
+ */
+async function removeUserRole() {
+    if (!governanceContract || userRole !== 'admin') return;
+    
+    const address = document.getElementById('removeUserAddress').value.trim();
+    if (!address) {
+        showNotification("Please enter an address", "error");
+        return;
+    }
+    
+    if (!confirm(`Remove role from ${address}?`)) return;
+    
+    try {
+        showTxPending("Removing role... Please confirm in MetaMask");
+        
+        // Ask which role to remove: 'ADMIN' or 'MODERATOR'
+        const roleInput = prompt("Role to remove (admin/moderator):", "moderator") || "moderator";
+        const roleName = roleInput.toLowerCase() === 'admin' ? 'ADMIN_ROLE' : 'MODERATOR_ROLE';
+        const roleHash = ethers.utils.id(roleName);
+        const tx = await governanceContract.revoke(roleHash, address);
+        showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
+        
+        await tx.wait();
+        
+        hideTxPending();
+        showNotification("Role removed successfully!", "success");
+        document.getElementById('removeUserAddress').value = '';
+        
+    } catch (error) {
+        hideTxPending();
+        showNotification(parseError(error), "error");
+    }
+}
+
+/**
+ * Suspend campaign (admin only)
+ */
+async function suspendCampaign() {
+    if (!governanceContract || !crowdfundingContract || !(userRole === 'admin' || userRole === 'moderator')) return;
+
+    const campaignId = document.getElementById('suspendCampaignId').value;
+    const reason = document.getElementById('suspendReason').value || "Not specified";
+
+    if (!campaignId) {
+        showNotification("Please enter a campaign ID", "error");
+        return;
+    }
+
+    try {
+        showTxPending("Suspending campaign... Please confirm in MetaMask");
+        const tx = await governanceContract.suspendCampaign(crowdfundingContract.address, campaignId);
+        showTxPending("Transaction submitted. Waiting for confirmation...", tx.hash, currentChainId);
+        await tx.wait();
+
+        hideTxPending();
+        showNotification("Campaign suspended!", "success");
+
+        document.getElementById('suspendCampaignId').value = '';
+        document.getElementById('suspendReason').value = '';
+        await loadCampaigns();
+
+    } catch (error) {
+        hideTxPending();
+        showNotification(parseError(error), "error");
+    }
+}
+
+// ============================================
+// IPFS UPLOAD FUNCTION
+// ============================================
+
+/**
+ * Upload file to Pinata IPFS
+ * @param {File} file - File to upload
+ * @param {string} campaignName - Campaign name for metadata
+ * @returns {Promise<string>} IPFS CID
+ */
+async function uploadToPinata(file, campaignName) {
+    const formData = new FormData();
+    formData.append('file', file);
+    
+    // Add metadata
+    const metadata = JSON.stringify({
+        name: campaignName,
+        keyvalues: {
+            type: 'campaign_image',
+            uploadedAt: new Date().toISOString()
+        }
+    });
+    formData.append('pinataMetadata', metadata);
+    
+    try {
+        const response = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${PINATA_JWT}` // You'll need to set this
+            },
+            body: formData
+        });
+        
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        
+        const result = await response.json();
+        return result.IpfsHash;
+        
+    } catch (error) {
+        console.error('IPFS upload failed:', error);
+        throw new Error('Failed to upload image to IPFS');
+    }
 }
 
 // ============================================
@@ -881,4 +1476,14 @@ window.openDetailsModal = openDetailsModal;
 window.closeDetailsModal = closeDetailsModal;
 window.finalizeCampaign = finalizeCampaign;
 window.withdrawFunds = withdrawFunds;
+window.requestRefund = requestRefund;
 window.hideNotification = hideNotification;
+
+// Admin panel functions
+window.openAdminPanel = openAdminPanel;
+window.closeAdminPanel = closeAdminPanel;
+window.approveCampaign = approveCampaign;
+window.rejectCampaign = rejectCampaign;
+window.addModerator = addModerator;
+window.removeUserRole = removeUserRole;
+window.suspendCampaign = suspendCampaign;

@@ -211,13 +211,13 @@ function setLoading(show) {
     const loading = document.getElementById('loadingCampaigns');
     const campaigns = document.getElementById('campaignsList');
     const noCampaigns = document.getElementById('noCampaigns');
-    
+
     if (show) {
-        loading.classList.remove('hidden');
-        campaigns.classList.add('hidden');
-        noCampaigns.classList.add('hidden');
+        if (loading) loading.classList.remove('hidden');
+        if (campaigns) campaigns.classList.add('hidden');
+        if (noCampaigns) noCampaigns.classList.add('hidden');
     } else {
-        loading.classList.add('hidden');
+        if (loading) loading.classList.add('hidden');
     }
 }
 
@@ -333,6 +333,15 @@ function parseError(error) {
     if (message.includes('EmptyTitle')) {
         return "Campaign title cannot be empty";
     }
+    if (message.includes('Goal not reached')) {
+        return "Cannot withdraw - funding goal was not reached";
+    }
+    if (message.includes('Goal was reached')) {
+        return "Cannot refund - funding goal was reached";
+    }
+    if (message.includes('No contribution')) {
+        return "You have no contribution to refund";
+    }
     
     // Generic error
     console.error("Full error:", error);
@@ -426,9 +435,14 @@ function generateCampaignCard(campaign, userAddress) {
                         ✓ Finalize
                     </button>
                 ` : ''}
-                ${finalized && isCreator && parseFloat(ethers.utils.formatEther(totalFunds)) > 0 ? `
+                ${finalized && isCreator && goalReached && parseFloat(ethers.utils.formatEther(totalFunds)) > 0 ? `
                     <button class="btn btn-success" onclick="withdrawFunds(${campaignId})">
                         💸 Withdraw
+                    </button>
+                ` : ''}
+                ${finalized && !goalReached && parseFloat(ethers.utils.formatEther(userContribution)) > 0 ? `
+                    <button class="btn btn-warning" onclick="requestRefund(${campaignId})">
+                        🔄 Get Refund
                     </button>
                 ` : ''}
                 <button class="btn btn-secondary" onclick="openDetailsModal(${campaignId})">

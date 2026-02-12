@@ -64,13 +64,24 @@ async function main() {
     console.log(`   ✅ EducationToken deployed to: ${eduTokenAddress}`);
     console.log();
 
+    // Deploy Governance contract first (need to know crowdfunding address)
+    console.log("📦 Deploying Governance contract...");
+    const Governance = await hre.ethers.getContractFactory("CampaignGovernance");
+    // Deploy Governance with the deployer as initial admin
+    const governance = await Governance.deploy(deployer.address);
+    await governance.waitForDeployment();
+    
+    const governanceAddress = await governance.getAddress();
+    console.log(`   ✅ Governance deployed to: ${governanceAddress}`);
+    console.log();
+    
     // ============================================
     // Deploy Crowdfunding
     // ============================================
     console.log("📦 Deploying Crowdfunding contract...");
     
     const Crowdfunding = await hre.ethers.getContractFactory("Crowdfunding");
-    const crowdfunding = await Crowdfunding.deploy(eduTokenAddress);
+    const crowdfunding = await Crowdfunding.deploy(eduTokenAddress, governanceAddress);
     await crowdfunding.waitForDeployment();
     
     const crowdfundingAddress = await crowdfunding.getAddress();
@@ -78,12 +89,25 @@ async function main() {
     console.log();
 
     // ============================================
+    // Link Contracts Together
+    // ============================================
+    console.log("🔗 Linking contracts...");
+    
+    // Update Crowdfunding with governance address
+    console.log("   Setting Governance in Crowdfunding...");
+    const setCrowdTx = await crowdfunding.setGovernance(governanceAddress);
+    await setCrowdTx.wait();
+    
+    console.log("   ✅ Contracts linked successfully!");
+    console.log();
+    
+    // ============================================
     // Configure EducationToken
     // ============================================
     console.log("⚙️  Configuring EducationToken...");
     console.log("   Setting Crowdfunding contract as authorized minter...");
     
-    const setTx = await educationToken.setCrowdfundingContract(crowdfundingAddress);
+    const setTx = await educationToken.setCrowdfundingContract(await crowdfunding.getAddress());
     await setTx.wait();
     
     console.log("   ✅ Configuration complete!");
@@ -96,8 +120,11 @@ async function main() {
     
     const linkedCrowdfunding = await educationToken.crowdfundingContract();
     const linkedToken = await crowdfunding.educationToken();
+    const linkedGovernance = await crowdfunding.governance();
     
-    if (linkedCrowdfunding === crowdfundingAddress && linkedToken === eduTokenAddress) {
+    if (linkedCrowdfunding === (await crowdfunding.getAddress()) && 
+        linkedToken === eduTokenAddress &&
+        linkedGovernance === governanceAddress) {
         console.log("   ✅ Contracts are correctly linked!");
     } else {
         console.error("   ❌ Contract linking verification failed!");
@@ -117,22 +144,30 @@ async function main() {
         // Update addresses for current network
         const chainId = Number(network.chainId);
         
-        // Create regex patterns to find and replace addresses
-        const networkBlock = new RegExp(
-            `(${chainId}:\\s*{[^}]*educationToken:\\s*)"[^"]*"([^}]*crowdfunding:\\s*)"[^"]*"`,
-            "g"
-        );
-        
-        // Check if network block exists
+        // Update all contract addresses
         if (configContent.includes(`${chainId}:`)) {
+            // Update educationToken
             configContent = configContent.replace(
                 new RegExp(`(${chainId}:\\s*{\\s*educationToken:\\s*)"[^"]*"`),
                 `$1"${eduTokenAddress}"`
             );
+            // Update crowdfunding
             configContent = configContent.replace(
                 new RegExp(`(${chainId}:[^}]*crowdfunding:\\s*)"[^"]*"`),
-                `$1"${crowdfundingAddress}"`
+                `$1"${await crowdfunding.getAddress()}"`
             );
+            // Add governance if not exists
+            if (!configContent.includes("governance")) {
+                configContent = configContent.replace(
+                    new RegExp(`(${chainId}:\\s*{[^}]*crowdfunding:\\s*"[^"]*")`),
+                    `$1,\n        governance: "${governanceAddress}"`
+                );
+            } else {
+                configContent = configContent.replace(
+                    new RegExp(`(${chainId}:[^}]*governance:\\s*)"[^"]*"`),
+                    `$1"${governanceAddress}"`
+                );
+            }
         }
         
         fs.writeFileSync(configPath, configContent);
@@ -153,7 +188,8 @@ async function main() {
     console.log("╠════════════════════════════════════════════════════════════╣");
     console.log("║ Contract Addresses:                                        ║");
     console.log(`║ EducationToken:   ${eduTokenAddress.padEnd(40)}║`);
-    console.log(`║ Crowdfunding:     ${crowdfundingAddress.padEnd(40)}║`);
+    console.log(`║ Crowdfunding:     ${(await crowdfunding.getAddress()).padEnd(40)}║`);
+    console.log(`║ Governance:       ${governanceAddress.padEnd(40)}║`);
     console.log("╚════════════════════════════════════════════════════════════╝");
     console.log();
 
@@ -175,7 +211,8 @@ async function main() {
         deployer: deployer.address,
         contracts: {
             educationToken: eduTokenAddress,
-            crowdfunding: crowdfundingAddress
+            crowdfunding: await crowdfunding.getAddress(),
+            governance: governanceAddress
         },
         timestamp: new Date().toISOString()
     };

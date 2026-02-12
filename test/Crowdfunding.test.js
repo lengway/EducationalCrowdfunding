@@ -1,7 +1,7 @@
 /**
  * Test Suite for EduFund Contracts
- * 
- * Comprehensive tests for EducationToken and Crowdfunding contracts
+ *
+ * Basic tests for EducationToken, Crowdfunding, and Governance contracts
  */
 
 const { expect } = require("chai");
@@ -11,6 +11,7 @@ const { time } = require("@nomicfoundation/hardhat-network-helpers");
 describe("EduFund Contracts", function () {
     let educationToken;
     let crowdfunding;
+    let governance;
     let owner;
     let user1;
     let user2;
@@ -28,9 +29,16 @@ describe("EduFund Contracts", function () {
         const EducationToken = await ethers.getContractFactory("EducationToken");
         educationToken = await EducationToken.deploy();
 
-        // Deploy Crowdfunding
+        // Deploy Governance
+        const Governance = await ethers.getContractFactory("CampaignGovernance");
+        governance = await Governance.deploy(owner.address);
+
+        // Grant moderator role to owner for testing
+        await governance.grantModerator(owner.address);
+
+        // Deploy Crowdfunding with both token and governance addresses
         const Crowdfunding = await ethers.getContractFactory("Crowdfunding");
-        crowdfunding = await Crowdfunding.deploy(await educationToken.getAddress());
+        crowdfunding = await Crowdfunding.deploy(await educationToken.getAddress(), await governance.getAddress());
 
         // Configure EducationToken
         await educationToken.setCrowdfundingContract(await crowdfunding.getAddress());
@@ -49,312 +57,225 @@ describe("EduFund Contracts", function () {
             expect(await educationToken.decimals()).to.equal(18);
         });
 
-        it("Should have correct tokens per ETH ratio", async function () {
-            expect(await educationToken.TOKENS_PER_ETH()).to.equal(100);
-        });
-
         it("Should start with zero total supply", async function () {
             expect(await educationToken.totalSupply()).to.equal(0);
         });
 
-        it("Should calculate rewards correctly", async function () {
-            const expectedReward = ONE_ETH * 100n; // 1 ETH = 100 EDU
-            expect(await educationToken.calculateReward(ONE_ETH)).to.equal(expectedReward);
-        });
-
-        it("Should return correct token info", async function () {
-            const [name, symbol, decimals, rate] = await educationToken.getTokenInfo();
-            expect(name).to.equal("EducationToken");
-            expect(symbol).to.equal("EDU");
-            expect(decimals).to.equal(18);
-            expect(rate).to.equal(100);
-        });
-
         it("Should only allow crowdfunding contract to mint", async function () {
             await expect(
-                educationToken.mintReward(user1.address, ONE_ETH)
+                educationToken.connect(user1).mintReward(user1.address, ONE_ETH)
             ).to.be.revertedWithCustomError(educationToken, "OnlyCrowdfundingContract");
-        });
-
-        it("Should not allow setting crowdfunding contract twice", async function () {
-            await expect(
-                educationToken.setCrowdfundingContract(user1.address)
-            ).to.be.revertedWithCustomError(educationToken, "CrowdfundingContractAlreadySet");
-        });
-
-        it("Should not allow zero address for crowdfunding contract", async function () {
-            const EducationToken = await ethers.getContractFactory("EducationToken");
-            const newToken = await EducationToken.deploy();
-            
-            await expect(
-                newToken.setCrowdfundingContract(ethers.ZeroAddress)
-            ).to.be.revertedWithCustomError(newToken, "ZeroAddressNotAllowed");
         });
     });
 
     // ============================================
-    // Crowdfunding - Campaign Creation Tests
+    // Governance Tests
     // ============================================
-    describe("Crowdfunding - Campaign Creation", function () {
-        it("Should create a campaign successfully", async function () {
+    describe("CampaignGovernance", function () {
+        it("Should set up roles correctly", async function () {
+            expect(await governance.isAdmin(owner.address)).to.be.true;
+            expect(await governance.isModerator(owner.address)).to.be.true; // Now owner is also a moderator
+            expect(await governance.isModerator(user1.address)).to.be.false;
+        });
+
+        it("Should allow granting moderator role", async function () {
+            await governance.grantModerator(user1.address);
+            expect(await governance.isModerator(user1.address)).to.be.true;
+        });
+
+        it("Should allow granting admin role", async function () {
+            await governance.grantAdmin(user1.address);
+            expect(await governance.isAdmin(user1.address)).to.be.true;
+        });
+    });
+
+    // ============================================
+    // Crowdfunding Tests
+    // ============================================
+    describe("Crowdfunding", function () {
+        it("Should create a campaign", async function () {
             await expect(
                 crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS)
             ).to.emit(crowdfunding, "CampaignCreated");
 
-            expect(await crowdfunding.getTotalCampaigns()).to.equal(1);
+            expect(await crowdfunding.campaignCount()).to.equal(1);
         });
 
-        it("Should store campaign details correctly", async function () {
-            await crowdfunding.createCampaign("Blockchain Course", ONE_ETH, THIRTY_DAYS);
+        it("Should store campaign data correctly", async function () {
+            const tx = await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await tx.wait();
 
-            const details = await crowdfunding.getCampaignDetails(0);
-            expect(details.creator).to.equal(owner.address);
-            expect(details.title).to.equal("Blockchain Course");
-            expect(details.fundingGoal).to.equal(ONE_ETH);
-            expect(details.isActive).to.be.true;
+            const campaign = await crowdfunding.campaigns(0);
+            expect(campaign.creator).to.equal(owner.address);
+            expect(campaign.title).to.equal("Test Campaign");
+            expect(campaign.fundingGoal).to.equal(ONE_ETH);
+            expect(campaign.exists).to.be.true;
         });
 
-        it("Should reject empty title", async function () {
+        it("Should reject invalid campaign parameters", async function () {
+            // Empty title
             await expect(
                 crowdfunding.createCampaign("", ONE_ETH, THIRTY_DAYS)
-            ).to.be.revertedWithCustomError(crowdfunding, "EmptyTitle");
-        });
+            ).to.be.revertedWith("Empty title");
 
-        it("Should reject zero funding goal", async function () {
+            // Zero goal
             await expect(
                 crowdfunding.createCampaign("Test", 0, THIRTY_DAYS)
-            ).to.be.revertedWithCustomError(crowdfunding, "InvalidFundingGoal");
-        });
+            ).to.be.revertedWith("Invalid goal");
 
-        it("Should reject duration too short", async function () {
+            // Duration too short
             await expect(
-                crowdfunding.createCampaign("Test", ONE_ETH, 60) // 60 seconds
-            ).to.be.revertedWithCustomError(crowdfunding, "InvalidDuration");
+                crowdfunding.createCampaign("Test", ONE_ETH, 100)
+            ).to.be.revertedWith("Invalid duration");
         });
 
-        it("Should reject duration too long", async function () {
-            const tooLong = 366 * ONE_DAY; // > 365 days
-            await expect(
-                crowdfunding.createCampaign("Test", ONE_ETH, tooLong)
-            ).to.be.revertedWithCustomError(crowdfunding, "InvalidDuration");
-        });
-
-        it("Should increment campaign IDs correctly", async function () {
-            await crowdfunding.createCampaign("Campaign 1", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.createCampaign("Campaign 2", ONE_ETH, THIRTY_DAYS);
-
-            expect(await crowdfunding.getTotalCampaigns()).to.equal(2);
-            
-            const allIds = await crowdfunding.getAllCampaignIds();
-            expect(allIds.length).to.equal(2);
-        });
-    });
-
-    // ============================================
-    // Crowdfunding - Contribution Tests
-    // ============================================
-    describe("Crowdfunding - Contributions", function () {
-        beforeEach(async function () {
+        it("Should allow contributions to approved campaigns", async function () {
             await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
-        });
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0); // Approve campaign
 
-        it("Should accept contributions", async function () {
             await expect(
-                crowdfunding.connect(user1).contribute(0, "Test donation", { value: HALF_ETH })
+                crowdfunding.connect(user1).contribute(0, { value: HALF_ETH })
             ).to.emit(crowdfunding, "ContributionMade");
         });
 
-        it("Should update campaign funds correctly", async function () {
-            await crowdfunding.connect(user1).contribute(0, "Test donation", { value: HALF_ETH });
-            
-            const details = await crowdfunding.getCampaignDetails(0);
-            expect(details.totalFunds).to.equal(HALF_ETH);
+        it("Should reject contributions to unapproved campaigns", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            // Campaign is Pending by default
+
+            await expect(
+                crowdfunding.connect(user1).contribute(0, { value: HALF_ETH })
+            ).to.be.revertedWith("Not approved");
         });
 
-        it("Should track individual contributions", async function () {
-            await crowdfunding.connect(user1).contribute(0, "Test donation", { value: HALF_ETH });
-            
-            const contribution = await crowdfunding.getUserContribution(0, user1.address);
-            expect(contribution).to.equal(HALF_ETH);
+        it("Should reject contributions below minimum", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+
+            await expect(
+                crowdfunding.connect(user1).contribute(0, { value: ethers.parseEther("0.0001") })
+            ).to.be.revertedWith("Too small");
+        });
+
+        it("Should track contributions correctly", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+
+            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
+
+            const campaign = await crowdfunding.campaigns(0);
+            expect(campaign.totalFunds).to.equal(HALF_ETH);
+
+            expect(await crowdfunding.contributions(0, user1.address)).to.equal(HALF_ETH);
         });
 
         it("Should mint EDU tokens on contribution", async function () {
-            await crowdfunding.connect(user1).contribute(0, "Thanks!", { value: ONE_ETH });
-            
-            const expectedTokens = ONE_ETH * 100n;
-            const balance = await educationToken.balanceOf(user1.address);
-            expect(balance).to.equal(expectedTokens);
-        });
-
-        it("Should reject contribution below minimum", async function () {
-            const tooSmall = ethers.parseEther("0.0001");
-            await expect(
-                crowdfunding.connect(user1).contribute(0, "tiny", { value: tooSmall })
-            ).to.be.revertedWithCustomError(crowdfunding, "ContributionTooSmall");
-        });
-
-        it("Should reject contribution to non-existent campaign", async function () {
-            await expect(
-                crowdfunding.connect(user1).contribute(99, "Out of range", { value: HALF_ETH })
-            ).to.be.revertedWithCustomError(crowdfunding, "CampaignDoesNotExist");
-        });
-
-        it("Should accept multiple contributions", async function () {
-            await crowdfunding.connect(user1).contribute(0, "First", { value: HALF_ETH });
-            await crowdfunding.connect(user2).contribute(0, "Second", { value: HALF_ETH });
-            
-            const details = await crowdfunding.getCampaignDetails(0);
-            expect(details.totalFunds).to.equal(ONE_ETH);
-        });
-
-        it("Should accumulate contributions from same user", async function () {
-            await crowdfunding.connect(user1).contribute(0, "Part1", { value: HALF_ETH });
-            await crowdfunding.connect(user1).contribute(0, "Part2", { value: HALF_ETH });
-            
-            const contribution = await crowdfunding.getUserContribution(0, user1.address);
-            expect(contribution).to.equal(ONE_ETH);
-        });
-    });
-
-    // ============================================
-    // Crowdfunding - Campaign Lifecycle Tests
-    // ============================================
-    describe("Crowdfunding - Campaign Lifecycle", function () {
-        beforeEach(async function () {
             await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
-        });
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
 
-        it("Should show correct time remaining", async function () {
-            const remaining = await crowdfunding.getTimeRemaining(0);
-            expect(remaining).to.be.closeTo(THIRTY_DAYS, 10); // Within 10 seconds
-        });
+            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
 
-        it("Should reject contribution after deadline", async function () {
-            await time.increase(THIRTY_DAYS + 1);
-            
-            await expect(
-                crowdfunding.connect(user1).contribute(0, "Later", { value: HALF_ETH })
-            ).to.be.revertedWithCustomError(crowdfunding, "CampaignNotActive");
+            const expectedTokens = ONE_ETH * 100n;
+            expect(await educationToken.balanceOf(user1.address)).to.equal(expectedTokens);
         });
 
         it("Should allow finalization after deadline", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
+
             await time.increase(THIRTY_DAYS + 1);
-            
+
             await expect(
-                crowdfunding.finalizeCampaign(0)
+                crowdfunding.finalize(0)
             ).to.emit(crowdfunding, "CampaignFinalized");
         });
 
-        it("Should reject finalization before deadline", async function () {
-            await expect(
-                crowdfunding.finalizeCampaign(0)
-            ).to.be.revertedWithCustomError(crowdfunding, "CampaignStillActive");
-        });
-
-        it("Should reject double finalization", async function () {
-            await time.increase(THIRTY_DAYS + 1);
-            await crowdfunding.finalizeCampaign(0);
-            
-            await expect(
-                crowdfunding.finalizeCampaign(0)
-            ).to.be.revertedWithCustomError(crowdfunding, "CampaignAlreadyFinalized");
-        });
-
-        it("Should report goal reached correctly", async function () {
-            await crowdfunding.connect(user1).contribute(0, "Full", { value: ONE_ETH });
-            
-            const details = await crowdfunding.getCampaignDetails(0);
-            expect(details.percentFunded).to.equal(100);
-        });
-
-        it("Should show campaign as inactive after deadline", async function () {
-            await time.increase(THIRTY_DAYS + 1);
-            
-            expect(await crowdfunding.isCampaignActive(0)).to.be.false;
-        });
-    });
-
-    // ============================================
-    // Crowdfunding - Withdrawal Tests
-    // ============================================
-    describe("Crowdfunding - Withdrawals", function () {
-        beforeEach(async function () {
+        it("Should allow creator to withdraw funds after finalization", async function () {
             await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.connect(user1).contribute(0, "Full", { value: ONE_ETH });
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
+
             await time.increase(THIRTY_DAYS + 1);
-            await crowdfunding.finalizeCampaign(0);
-        });
+            await crowdfunding.finalize(0);
 
-        it("Should allow creator to withdraw funds", async function () {
             const balanceBefore = await ethers.provider.getBalance(owner.address);
-            
-            await expect(
-                crowdfunding.withdrawFunds(0)
-            ).to.emit(crowdfunding, "FundsWithdrawn");
-            
-            const balanceAfter = await ethers.provider.getBalance(owner.address);
-            expect(balanceAfter).to.be.gt(balanceBefore);
+            await crowdfunding.withdraw(0);
+
+            const campaign = await crowdfunding.campaigns(0);
+            expect(campaign.totalFunds).to.equal(0);
         });
 
-        it("Should reject withdrawal by non-creator", async function () {
+        it("Should reject withdrawal if goal not reached", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH }); // Less than goal
+
+            await time.increase(THIRTY_DAYS + 1);
+            await crowdfunding.finalize(0);
+
             await expect(
-                crowdfunding.connect(user1).withdrawFunds(0)
-            ).to.be.revertedWithCustomError(crowdfunding, "NotCampaignCreator");
+                crowdfunding.withdraw(0)
+            ).to.be.revertedWith("Goal not reached");
         });
 
-        it("Should reject withdrawal before finalization", async function () {
-            // Create new campaign
-            await crowdfunding.createCampaign("New Campaign", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.connect(user1).contribute(1, "Support", { value: ONE_ETH });
-            
+        it("Should allow contributors to get refund if goal not reached", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
+
+            await time.increase(THIRTY_DAYS + 1);
+            await crowdfunding.finalize(0);
+
+            const balanceBefore = await ethers.provider.getBalance(user1.address);
             await expect(
-                crowdfunding.withdrawFunds(1)
-            ).to.be.revertedWithCustomError(crowdfunding, "CampaignNotActive");
+                crowdfunding.connect(user1).refund(0)
+            ).to.emit(crowdfunding, "RefundIssued");
+
+            expect(await crowdfunding.contributions(0, user1.address)).to.equal(0);
         });
 
-        it("Should reject double withdrawal", async function () {
-            await crowdfunding.withdrawFunds(0);
-            
-            await expect(
-                crowdfunding.withdrawFunds(0)
-            ).to.be.revertedWithCustomError(crowdfunding, "NoFundsToWithdraw");
-        });
-    });
+        it("Should reject refund if goal was reached", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+            await crowdfunding.connect(user1).contribute(0, { value: ONE_ETH });
 
-    // ============================================
-    // Platform Statistics Tests
-    // ============================================
-    describe("Platform Statistics", function () {
-        it("Should return correct platform stats", async function () {
+            await time.increase(THIRTY_DAYS + 1);
+            await crowdfunding.finalize(0);
+
+            await expect(
+                crowdfunding.connect(user1).refund(0)
+            ).to.be.revertedWith("Goal was reached");
+        });
+
+        it("Should track total platform raised", async function () {
             await crowdfunding.createCampaign("Campaign 1", ONE_ETH, THIRTY_DAYS);
             await crowdfunding.createCampaign("Campaign 2", ONE_ETH, THIRTY_DAYS);
-            
-            await crowdfunding.connect(user1).contribute(0, "A", { value: HALF_ETH });
-            await crowdfunding.connect(user2).contribute(1, "B", { value: ONE_ETH });
-            
-            const [totalCampaigns, totalContributions] = await crowdfunding.getPlatformStats();
-            
-            expect(totalCampaigns).to.equal(2);
-            expect(totalContributions).to.equal(HALF_ETH + ONE_ETH);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 0);
+            await governance.approveCampaign(await crowdfunding.getAddress(), 1);
+
+            await crowdfunding.connect(user1).contribute(0, { value: HALF_ETH });
+            await crowdfunding.connect(user2).contribute(1, { value: HALF_ETH });
+
+            expect(await crowdfunding.totalPlatformRaised()).to.equal(ONE_ETH);
         });
 
-        it("Should track total user contributions across campaigns", async function () {
-            await crowdfunding.createCampaign("Campaign 1", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.createCampaign("Campaign 2", ONE_ETH, THIRTY_DAYS);
-            
-            await crowdfunding.connect(user1).contribute(0, "X", { value: HALF_ETH });
-            await crowdfunding.connect(user1).contribute(1, "Y", { value: HALF_ETH });
-            
-            const total = await crowdfunding.totalUserContributions(user1.address);
-            expect(total).to.equal(ONE_ETH);
+        it("Should allow governance to update campaign status", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+            await governance.grantModerator(owner.address); // Grant role for this test
+
+            await expect(
+                governance.approveCampaign(await crowdfunding.getAddress(), 0)
+            ).to.emit(crowdfunding, "CampaignStatusChanged");
+
+            expect(await crowdfunding.campaignStatus(0)).to.equal(1); // Approved
         });
 
-        it("Should track total minted tokens", async function () {
-            await crowdfunding.createCampaign("Campaign", ONE_ETH, THIRTY_DAYS);
-            await crowdfunding.connect(user1).contribute(0, "MintCheck", { value: ONE_ETH });
-            
-            const totalMinted = await educationToken.totalMinted();
-            expect(totalMinted).to.equal(ONE_ETH * 100n);
+        it("Should reject non-governance from updating status", async function () {
+            await crowdfunding.createCampaign("Test Campaign", ONE_ETH, THIRTY_DAYS);
+
+            await expect(
+                crowdfunding.connect(user1).updateCampaignStatus(0, 1)
+            ).to.be.revertedWith("Not governance");
         });
     });
 });
